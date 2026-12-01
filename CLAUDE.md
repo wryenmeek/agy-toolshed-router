@@ -39,3 +39,17 @@ This repository is the Model Gateway Claude Code plugin. It exposes subscription
 - The normal shim/proxy ports are `18764` and `18765`, overridable through the documented environment variables. Do not assume a listener is owned by this installation from a matching binary alone: ownership must be proven before stopping it.
 - RC-compatibility involves a user-managed hosts-file mapping and port 80; do not edit hosts files outside the documented confirmation-gated procedure.
 - Update both README/skills when changing user-visible commands or recovery behavior, and add or adjust the focused Node tests before running the full suite.
+
+## Agent skills
+
+### Issue tracker
+
+Track issues and specs in GitHub Issues. Before tracker operations, read `docs/agents/issue-tracker.md`.
+
+### Triage labels
+
+Use the default triage roles. Before classifying or labeling issues, read `docs/agents/triage-labels.md`.
+
+### Domain docs
+
+Use a single-context domain layout. Before domain exploration, read `docs/agents/domain.md`.
