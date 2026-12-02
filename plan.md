@@ -14,7 +14,10 @@ a rebase can be conflict-free while upstream or AGY CLI behavior has changed.
 
 The local fork is derived from upstream's `plugins/model-gateway` tree. The
 local addition is AGY routing and translation; most lifecycle, wiring, hooks,
-proxy, and test infrastructure follows upstream.
+proxy, and test infrastructure follows upstream. The adopted repository, branch,
+upstream mapping, distribution, AGY source, and ownership policy are recorded in
+[`docs/ownership-policy.md`](docs/ownership-policy.md); that policy supersedes
+any earlier open questions or proposals below.
 
 At the comparison point, upstream was commit
 [`ae0554a6d9d40dd114b0c90cf9dfc215415565a1`](https://github.com/Eigenwise/eigenwise-toolshed/tree/ae0554a6d9d40dd114b0c90cf9dfc215415565a1),
@@ -24,33 +27,29 @@ files and tests absent locally, including `lib/codex-upstream-state.js`,
 These differences demonstrate why tree and behavior drift must be detected
 explicitly.
 
-The official AGY CLI repository, package/release feed, and compatibility
-contract are not yet recorded. Identifying that primary source is a Phase 1
-prerequisite.
+The [official AGY CLI source and release feed](docs/ownership-policy.md#antigravity-cli-agy-source-and-version-evidence)
+are now recorded. Compatibility testing and support qualification remain open work.
 
 ## Branch and repository model
 
-- `upstream/main`: fetched from `https://github.com/Eigenwise/eigenwise-toolshed.git`
-- `agy-fork`: maintained branch containing upstream plus focused AGY commits
-- `automation/upstream-sync-*`: temporary branches created by automation
-- `main`: protected integration/release branch
+- Canonical repository and maintained branch: `wryenmeek/agy-toolshed-router`, `main`.
+- Upstream provenance and recommended sync target: `Eigenwise/eigenwise-toolshed`
+  `main`, mapping `plugins/model-gateway/` to this repository root.
+- This mapping does not select a current upstream SHA, sync baseline, or protection rule.
 
 The AGY implementation should remain a small, identifiable commit series. Do
-not mix unrelated maintenance changes into AGY commits. If the fork is hosted
-separately, configure the upstream remote and protect the maintained branch.
+not mix unrelated maintenance changes into AGY commits. Any upstream sync remains
+reviewed future work; no sync automation is adopted by the ownership policy.
 
 ## Runtime identity policy
 
-Rebase automation does not solve runtime identity collisions. Choose one policy
-before release:
+The adopted policy is **replacement**: this fork is the sole installed
+`model-gateway` distribution, retaining shared plugin identity and runtime
+resources. Do not install the upstream marketplace copy concurrently. This
+choice does not mean fork-specific marketplace publication or installation/update
+migration has been implemented; see [`docs/ownership-policy.md`](docs/ownership-policy.md#distribution-identity-and-runtime-boundaries).
 
-### Replacement policy (recommended initially)
-
-The AGY fork is the single installed `model-gateway` implementation. Do not
-install the upstream marketplace copy beside it. Rebase and test the fork, then
-release it as the chosen replacement.
-
-### Independent-installation policy
+### Independent-installation alternative (not adopted)
 
 If both distributions must be installable, the fork needs a distinct
 marketplace/plugin identity and separate:
@@ -143,11 +142,11 @@ machine-readable record containing:
 - Node version and AGY CLI version
 - contract and canary results, artifact digest, and doctor output
 
-Assign review ownership explicitly: fork maintainers own rebase conflicts;
-AGY maintainers own `lib/agy-backend.js`, `lib/request-worker.js`, and AGY
-fixtures; gateway maintainers own runtime, wiring, hooks, and lifecycle files;
-dependency reviewers own manifests and lockfiles; release maintainers approve
-promotion. Add CODEOWNERS rules for these paths and for workflow files.
+The accountable owner for runtime, AGY, dependencies, workflows, and releases is
+`@wryenmeek`; the root catchall in [`.github/CODEOWNERS`](.github/CODEOWNERS)
+covers all paths, including itself. This routes review requests, not merge
+approval or authorization. Releases require manual approval. Any future changes
+to path-specific ownership or enforcement need separate review.
 
 ## Compatibility contracts
 
@@ -190,14 +189,14 @@ contracts, not undocumented implementation details.
 
 Add:
 
-- a documented `AGY_CLI_MIN_VERSION`
+- keep the numeric AGY CLI minimum unset until historical-version and stream-protocol tests establish it
 - a machine-readable AGY compatibility probe
 - a fake-CLI fixture emitting representative stream events
 - old/current/malformed model-cache fixtures
 - Gemini REST/SSE response fixtures
 - tests for missing flags, renamed events, missing usage fields, and unknown
   finish reasons
-- doctor output that identifies unsupported or untested AGY CLI versions
+- report tested and untested versions in qualification evidence; do not add runtime enforcement under this policy
 
 Do not trust arbitrary cache data as model metadata; validate its shape and
 fall back safely.
@@ -223,8 +222,9 @@ workflow or generated maintenance record.
 
 ### AGY CLI
 
-After the official AGY source is identified, monitor its release/tag/API feed.
-For every new release:
+Use the official CLI release-history feed and source chain recorded in
+[`docs/ownership-policy.md`](docs/ownership-policy.md#antigravity-cli-agy-source-and-version-evidence).
+For every release selected for qualification:
 
 1. Record the version and release metadata.
 2. Run `agy --version` and `agy --help`.
@@ -234,14 +234,15 @@ For every new release:
 6. Validate model-cache schema and model discovery.
 7. Open a compatibility PR or issue when behavior changes.
 
-Maintain a tested-version range: minimum supported, current known-good, and
-latest available. The currently installed CLI is `agy 1.2.1`. Its `--help`
-output confirms the adapter's current flags (`stream-json` input/output,
-`--disable-slash-commands`, `--dangerously-skip-permissions`, `--model`, and
-`--effort`, whose values are `low|medium|high`), but this does not prove the
-stream event protocol. Record `1.2.1` as the current known-good version, not as
-the minimum, until at least one older version and the protocol behavior have
-been tested. Do not automatically advance the minimum version.
+Keep the version labels distinct: `1.2.1` is the historical documented known-good
+reference, not a fresh compatibility result; the numeric minimum remains unset
+until historical-version and protocol/stream tests support it. Other versions are
+untested until qualified, and proven incompatibility is unsupported. Check the
+official release feed or platform manifest when determining current availability;
+do not persist a transient observed version as "latest". Version/help output or
+synthetic version strings alone do not establish protocol support. Any future
+qualification run must manage CLI auto-updates explicitly, using the documented
+opt-out where appropriate.
 
 A renamed required event, missing required field, or incompatible flag blocks
 release; malformed optional fields should exercise the adapter's safe fallback
@@ -318,12 +319,13 @@ touching runtime/protocol contracts.
 
 ### Phase 1: Establish sources and ownership
 
-- Host the maintained fork in a repository with Actions enabled.
-- Configure and verify the `upstream` remote.
-- Identify the canonical AGY CLI repository/release feed.
-- Choose replacement versus independent-installation policy.
-- Identify the canonical maintained branch.
-- Configure branch protection and required checks.
+- Adopted: canonical repository `wryenmeek/agy-toolshed-router`, maintained
+  branch `main`, and recommended upstream subtree mapping (see policy).
+- Adopted: Google first-party AGY CLI source and release-history references
+  (see policy); compatibility qualification remains future work.
+- Adopted: replacement distribution and accountable owner (see policy).
+- Not adopted: activating branch protection, required checks, credentials, or
+  release automation.
 
 ### Phase 2: Detect and sync
 
@@ -373,16 +375,10 @@ touching runtime/protocol contracts.
 
 ## Open decisions
 
-- What repository will host the maintained fork?
-- Should the maintained branch be `agy-fork`, `main`, or another name?
 - Should conflicts create GitHub issues, notifications, or both?
 - Should detection run daily, twice weekly, or weekly?
-- What is the official AGY CLI source and release channel?
-- What AGY CLI versions should be supported and tested? Treat `1.2.1` as the
-  current known-good version until an older version and the stream protocol are
-  tested; do not set the minimum from the installed version alone.
+- What qualification evidence and compatibility tests are sufficient for AGY
+  support, and whether/when that evidence supports setting a numeric minimum.
 - What evidence retention period and artifact store should automation use?
 - What retry, timeout, and escalation policy applies to failed runs?
-- Should the fork retain upstream identity as a replacement, or be fully
-  namespaced for independent installation?
 - Can AGY be contributed upstream to eliminate long-term fork drift?
