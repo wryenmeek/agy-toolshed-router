@@ -14,10 +14,11 @@ a rebase can be conflict-free while upstream or AGY CLI behavior has changed.
 
 The local fork is derived from upstream's `plugins/model-gateway` tree. The
 local addition is AGY routing and translation; most lifecycle, wiring, hooks,
-proxy, and test infrastructure follows upstream. The adopted repository, branch,
-upstream mapping, distribution, AGY source, and ownership policy are recorded in
-[`docs/ownership-policy.md`](docs/ownership-policy.md); that policy supersedes
-any earlier open questions or proposals below.
+proxy, and test infrastructure follows upstream. Adopted repository, branch,
+upstream mapping, distribution, version-evidence, and ownership decisions are recorded in
+[`docs/ownership-policy.md`](docs/ownership-policy.md); adopted decisions there
+supersede earlier open questions or proposals below. The AGY source/channel selection
+remains proposed pending the maintainer's explicit decision in #1.
 
 At the comparison point, upstream was commit
 [`ae0554a6d9d40dd114b0c90cf9dfc215415565a1`](https://github.com/Eigenwise/eigenwise-toolshed/tree/ae0554a6d9d40dd114b0c90cf9dfc215415565a1),
@@ -27,8 +28,10 @@ files and tests absent locally, including `lib/codex-upstream-state.js`,
 These differences demonstrate why tree and behavior drift must be detected
 explicitly.
 
-The [official AGY CLI source and release feed](docs/ownership-policy.md#antigravity-cli-agy-source-and-version-evidence)
-are now recorded. Compatibility testing and support qualification remain open work.
+The [proposed AGY CLI source and release feed](docs/ownership-policy.md#antigravity-cli-agy-source-and-version-evidence)
+are documented as evidence, not an approved source-policy decision. #1 remains open;
+recording these references does not unblock its dependent roadmap issues.
+Compatibility testing and support qualification also remain open work.
 
 ## Branch and repository model
 
@@ -222,9 +225,11 @@ workflow or generated maintenance record.
 
 ### AGY CLI
 
-Use the official CLI release-history feed and source chain recorded in
+Before enabling release monitoring or qualification automation, obtain and record
+explicit maintainer approval of the AGY publisher/source/channel selection in #1.
+The proposed CLI release-history feed and documentary source chain are recorded in
 [`docs/ownership-policy.md`](docs/ownership-policy.md#antigravity-cli-agy-source-and-version-evidence).
-For every release selected for qualification:
+After source approval, for every release selected for qualification:
 
 1. Record the version and release metadata.
 2. Run `agy --version` and `agy --help`.
@@ -237,9 +242,10 @@ For every release selected for qualification:
 Keep the version labels distinct: `1.2.1` is the historical documented known-good
 reference, not a fresh compatibility result; the numeric minimum remains unset
 until historical-version and protocol/stream tests support it. Other versions are
-untested until qualified, and proven incompatibility is unsupported. Check the
-official release feed or platform manifest when determining current availability;
-do not persist a transient observed version as "latest". Version/help output or
+untested until qualified, and proven incompatibility is unsupported. After source
+approval, check the approved release feed or platform manifest when determining
+current availability; do not persist a transient observed version as "latest".
+Version/help output or
 synthetic version strings alone do not establish protocol support. Any future
 qualification run must manage CLI auto-updates explicitly, using the documented
 opt-out where appropriate.
@@ -321,8 +327,9 @@ touching runtime/protocol contracts.
 
 - Adopted: canonical repository `wryenmeek/agy-toolshed-router`, maintained
   branch `main`, and recommended upstream subtree mapping (see policy).
-- Adopted: Google first-party AGY CLI source and release-history references
-  (see policy); compatibility qualification remains future work.
+- Pending maintainer approval in #1: proposed Google first-party AGY CLI
+  publisher/source/package and release-channel selection (see policy).
+  Documenting evidence is not adoption or compatibility qualification.
 - Adopted: replacement distribution and accountable owner (see policy).
 - Not adopted: activating branch protection, required checks, credentials, or
   release automation.
@@ -375,6 +382,9 @@ touching runtime/protocol contracts.
 
 ## Open decisions
 
+- Maintainer approval of the proposed AGY publisher, repository/package and
+  release-channel URLs in #1; no source-policy adoption or roadmap unblocking
+  is implied by the documentary evidence.
 - Should conflicts create GitHub issues, notifications, or both?
 - Should detection run daily, twice weekly, or weekly?
 - What qualification evidence and compatibility tests are sufficient for AGY

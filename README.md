@@ -10,7 +10,9 @@ This repository is the canonical replacement for the upstream Model Gateway, not
 
 A fork-specific marketplace publication and installation/update migration path are not delivered yet. Until that distribution path is documented, this repository does not provide a supported Claude Code install command for the replacement. Existing installs should not infer migration or update behavior from the replacement policy. See the [ownership and AGY support policy](docs/ownership-policy.md) for the adopted identity and runtime boundaries.
 
-Reload the plugin, then start the Model Gateway skill:
+**New users: stop here.** Setup cannot begin until an approved fork-specific installation path is documented. The setup instructions below apply only to an existing installation obtained through an approved fork-specific path; confirm it is this fork, not the upstream marketplace copy.
+
+For that existing installation, reload the plugin, then start the Model Gateway skill:
 
 > Set up Model Gateway for me.
 

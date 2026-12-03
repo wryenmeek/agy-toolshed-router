@@ -1,6 +1,6 @@
 # Repository ownership and support policy
 
-This document is the maintained policy for the `model-gateway` fork. It records decisions, not GitHub permissions, branch protections, release credentials, or implemented installation migration. See the [upstream-sync and compatibility plan](../plan.md) for proposed future engineering work; where that plan records an earlier open choice, this policy supersedes it.
+This document records the adopted policy for the `model-gateway` fork and explicitly marks the AGY source/channel proposal that still needs maintainer approval. It does not establish GitHub permissions, branch protections, release credentials, or implemented installation migration. See the [upstream-sync and compatibility plan](../plan.md) for proposed future engineering work; adopted decisions here supersede earlier open choices in that plan, but pending proposals do not.
 
 ## Repository and upstream
 
@@ -19,7 +19,9 @@ Replacement ownership includes shared plugin identity, state, binary, discovery 
 
 ## Antigravity CLI (AGY) source and version evidence
 
-Google's first-party CLI documentation is the publisher authority. The verified source chain is:
+**Pending maintainer approval ([#1](https://github.com/wryenmeek/agy-toolshed-router/issues/1)):** The source chain below is documentary evidence for a proposed publisher/source/channel selection, not an adopted support or automation source policy. The maintainer must explicitly approve the publisher, repository, package (or absence of a separate package source), and release-channel URLs and record that decision in #1. No package source or separately named stable channel has been approved. Recording these references does not complete #1 or unblock dependent roadmap issues.
+
+The proposed publisher authority is Google's first-party CLI documentation. The documented source chain offered for approval is:
 
 1. [Google CLI getting-started documentation](https://antigravity.google/docs/getting-started?tab=cli) links the default installers: [`install.sh`](https://antigravity.google/cli/install.sh), [`install.ps1`](https://antigravity.google/cli/install.ps1), and [`install.cmd`](https://antigravity.google/cli/install.cmd).
 2. The documented installer obtains the platform artifact URL and SHA-512 from Google's updater manifest. The manifest is a current platform target, not version history.
@@ -32,7 +34,7 @@ Version labels must remain distinct:
 - **Documented known-good reference:** `1.2.1`, retained from historical project documentation. It is not fresh compatibility evidence.
 - **Minimum supported:** unset until historical-version and protocol/stream testing establishes a defensible floor.
 - **Other versions:** untested until qualified by relevant compatibility/canary evidence; proven incompatibility is unsupported.
-- **Latest available:** check the official releases feed or platform manifest at the time of use. Do not preserve a transient observed version as a lasting latest-version claim.
+- **Latest available:** the proposed releases feed or platform manifest can supply availability evidence at the time of inspection; that evidence is not source-policy approval or compatibility qualification. Use an explicitly approved source for future automation. Do not preserve a transient observed version as a lasting latest-version claim.
 
 The [CLI troubleshooting documentation](https://antigravity.google/docs/cli/troubleshooting/) documents `AGY_CLI_DISABLE_AUTO_UPDATE=true` as an auto-update opt-out. Use it only in a separately approved, reproducible qualification procedure; this policy does not change runtime enforcement or probe provider/auth endpoints.
 
@@ -50,4 +52,4 @@ The [CLI troubleshooting documentation](https://antigravity.google/docs/cli/trou
 
 ## Discovery and dependent work
 
-This policy is the source of truth for repository identity, branch, upstream mapping, distribution choice, AGY source, version evidence, and accountability. README and the Model Gateway skill link here. Work consuming these decisions must use the stated source and distinguish adopted policy from implementation, permissions, and test evidence. Protocol qualification, installation/update migration, and automation remain separate work; future test issues are not prerequisites to recording this policy.
+This policy is the source of truth for adopted repository identity, branch, upstream mapping, distribution choice, version-evidence distinctions, and accountability. The AGY source/channel selection above remains a proposal pending the explicit #1 decision; README, the Model Gateway skill, and the maintenance plan must preserve that distinction. Work consuming these decisions must distinguish adopted policy from proposals, implementation, permissions, and test evidence. Protocol qualification, installation/update migration, and automation remain separate work; future test issues are not prerequisites to recording adopted policy. Keep #1 open and do not declare its dependent roadmap unblocked until the maintainer resolves the remaining acceptance items.
