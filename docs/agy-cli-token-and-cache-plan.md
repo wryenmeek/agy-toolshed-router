@@ -18,7 +18,8 @@ Reduce per-turn token overhead and maximize prompt cache hit rates when routing 
   - `--effort low` (only defaulted when `payload.output_config.effort` is unset and `model` matches `gemini-3.1` or `gemini-3.[678]`)
   - `cwd: '/tmp'`
 - [`lib/agy-backend.js`](../lib/agy-backend.js#L452-L503) (`buildAgyPrompt`) serializes `payload.system`, `payload.tools`, and the entire `payload.messages` array into a single `user` event on every request.
-- [`lib/agy-backend.js`](../lib/agy-backend.js#L552-L556) (`createAgyCliStreamTransformer`) and [`lib/agy-backend.js`](../lib/agy-backend.js#L286-L295) (`anthropicUsage`) do not map `usage.cache_read_tokens` (CLI) or `usageMetadata.cachedContentTokenCount` (Gemini API) to Anthropic's `cache_read_input_tokens`.
+- [`lib/agy-backend.js`](../lib/agy-backend.js#L48-L65) (`agyDirectory`, `agyChildEnv`): `CODEX_GATEWAY_AGY_HOME` is an internal router variable read only by `agyDirectory()` for `cache/models_cache.json`. `agy` CLI itself reads `AGY_HOME` and `AGY_CONFIG_DIR`, and `agyChildEnv()` restricts the child environment to 14 allowlisted keys (stripping `HTTP_PROXY`/`HTTPS_PROXY` unless explicitly forwarded).
+- [`lib/agy-backend.js`](../lib/agy-backend.js#L505-L559) (`createAgyCliStreamTransformer`), [`lib/agy-backend.js`](../lib/agy-backend.js#L286-L295) (`anthropicUsage`), and [`lib/request-worker.js`](../lib/request-worker.js#L2172-L2175) (non-streaming CLI `usage` object): do not map `usage.cache_read_tokens` (CLI) or `usageMetadata.cachedContentTokenCount` (Gemini API) to Anthropic's `cache_read_input_tokens`, and non-streaming CLI responses also omit `reasoning_tokens` (`output_tokens_details`). Additionally, `createAgyCliStreamTransformer` has no CLI `tool_use` translation.
 - [`lib/request-worker.js`](../lib/request-worker.js#L424-L451) already extracts Claude Code session identity (`x-claude-code-session-id` header or `metadata.user_id`).
 
 ## Why current token usage is high and cache hits are zero
@@ -38,7 +39,7 @@ Reduce per-turn token overhead and maximize prompt cache hit rates when routing 
 
 ### Add / tune
 1. **Stripped-down custom `--agent <name>`:**
-   Define a minimal passthrough agent (e.g., via `CODEX_GATEWAY_AGY_HOME` or `~/.gemini/config/agents/router-passthrough.md`) using documented agent frontmatter:
+   Define a minimal passthrough agent using documented agent frontmatter (custom agents live under `~/.gemini/config/agents/router-passthrough.md`, `.agents/agents/`, or `$AGY_CONFIG_DIR/agents/` when `AGY_CONFIG_DIR` is set):
    ```markdown
    ---
    name: router-passthrough
@@ -52,19 +53,25 @@ Reduce per-turn token overhead and maximize prompt cache hit rates when routing 
    ---
    Follow the system instructions and prompt provided in the user message directly.
    ```
-   - `tools: []` omits `agy`'s built-in file/shell/browser/subagent tool schemas (`send_message` may still be included).
+   - `tools: []`: Empty `tools: []` in a custom agent may still leave built-in tools enabled; verify against `agy 1.5.25` and use `disabled_tools` or a minimal allowlist if needed. (Note also that `createAgyCliStreamTransformer` has no CLI `tool_use` translation.)
    - `inheritMcp: false` blocks loading MCP server tool schemas.
    - `inheritCustomizations: false` and `skills: []` block loading global/workspace rules, skills, and hooks.
    - Pass `--agent router-passthrough` in `cliArgs`.
 
-2. **Default `--effort low` across newer model families:**
-   When `payload.output_config.effort` is unset, extend the `--effort low` default beyond `gemini-3.1` / `gemini-3.[678]` to `gemini-4-*` models (`gemini-4-neon`, `gemini-4-carbon`, `gemini-4-hydrogen`, `gemini-4-argon`, etc.) to avoid default `medium`/`high` `thinking_tokens`.
+2. **Default `--effort low` on unsuffixed newer model families:**
+   When `payload.output_config.effort` is unset, extend the `--effort low` default beyond `gemini-3.1` / `gemini-3.[678]` to unsuffixed `gemini-4-*` models (`gemini-4-neon`, `gemini-4-carbon`, `gemini-4-hydrogen`, `gemini-pro-orchestrator-argon`, etc.) to avoid default `medium`/`high` `thinking_tokens`.
+   - Models such as `gemini-4-{neon,carbon,hydrogen}-{low,medium,high[,xhigh]}` and `claude-*-5-5-*` encode effort in the model ID suffix; `--effort` defaulting in `lib/request-worker.js` must gate on unsuffixed models (and note that `max` is unsupported on Gemini 4).
 
-3. **Isolated `settings.json` hygiene (`CODEX_GATEWAY_AGY_HOME` / `~/.gemini/antigravity-cli/settings.json`):**
+3. **Ephemeral per-session settings via `--settings <json-or-file>`:**
+   Prefer `agy 1.5.25`'s native `--settings <json-or-file>` flag for router calls (ephemeral per-session settings that are never saved to disk) instead of mutating `~/.gemini/antigravity-cli/settings.json`:
    - `"disableSlashCommands": true`
    - `"historySize": 0` (avoids writing prompt history to disk)
-   - `"agentMode": ""` and `"enableTerminalSandbox": false` (avoids sandbox setup when `tools: []` is used)
+   - `"agentMode": ""` and `"enableTerminalSandbox": false` (avoids sandbox setup when tools are disabled)
    - `"showTips": false`, `"showFeedbackSurvey": false`
+
+4. **Environment isolation (`CODEX_GATEWAY_AGY_HOME` → `AGY_HOME` / `AGY_CONFIG_DIR`) and proxy forwarding:**
+   - Because `CODEX_GATEWAY_AGY_HOME` is only read by `agyDirectory()` in `lib/agy-backend.js`, `agyChildEnv()` / `spawn` must explicitly map `CODEX_GATEWAY_AGY_HOME` → `AGY_HOME` (and `AGY_CONFIG_DIR` when isolating custom agents/customizations) so the `agy` child process actually uses the isolated directory.
+   - `agyChildEnv()` currently restricts the child environment to 14 keys, stripping `HTTP_PROXY`/`HTTPS_PROXY` unless explicitly forwarded.
 
 ---
 
@@ -75,6 +82,7 @@ Key an `agy` session map on `(sessionId, agentId, model, effort)` using Claude C
 
 - **Option A — Persistent `stream-json` worker pool (preferred):**
   Keep `agy --input-format stream-json --output-format stream-json` alive in an idle-TTL pool (e.g., 5–10 minutes).
+  - **Turn delimiting:** Delimit each turn on `ev.event === 'result'` rather than `child.on('close')` (which only fires on process exit); one-shot mode should still call `child.stdin.end()`.
   - **Turn 1:** Send `system` + `tools` + initial `messages` in the first `{"event":"user",...}` line.
   - **Turn N (append-only):** Send **only the newly appended messages** (`messages.slice(lastSentCount)`), omitting `system`, `tools`, and earlier `messages`.
 - **Option B — Stateless process with `--conversation <id>`:**
@@ -90,8 +98,8 @@ Store a digest of `(system, tools, messages[0..lastSentCount-1])` per cached ses
 - Keep turn-1 serialization of `system` and `tools` deterministic.
 
 ### Observability & disk cleanup
-- **Surface cache metrics:** Map `usage.cache_read_tokens` (CLI) and `usageMetadata.cachedContentTokenCount` (Gemini API) to Anthropic `cache_read_input_tokens` in [`lib/agy-backend.js`](../lib/agy-backend.js) and [`lib/request-worker.js`](../lib/request-worker.js).
-- **Disk cleanup:** When using `--conversation` or persistent `stream-json` under `CODEX_GATEWAY_AGY_HOME`, periodically run `agy conversations clean` (or prune expired session directories) so SQLite/WAL files do not accumulate unboundedly.
+- **Surface cache and reasoning metrics:** Map `usage.cache_read_tokens` (CLI) and `usageMetadata.cachedContentTokenCount` (Gemini API) to Anthropic `cache_read_input_tokens` across [`lib/agy-backend.js`](../lib/agy-backend.js#L286-L295) (`anthropicUsage`), [`lib/agy-backend.js`](../lib/agy-backend.js#L545-L559) (`createAgyCliStreamTransformer`), and [`lib/request-worker.js`](../lib/request-worker.js#L2172-L2175) (non-streaming CLI `usage` object, which also needs `output_tokens_details.reasoning_tokens`).
+- **Disk cleanup:** When using `--conversation` or persistent `stream-json` under `AGY_HOME` (mapped from `CODEX_GATEWAY_AGY_HOME`), periodically run `agy conversations clean` with non-interactive flags (`--yes`, `--older-than`, `--keep-recent`, `--dry-run`) or prune expired session directories so SQLite/WAL files do not accumulate unboundedly.
 
 ---
 
@@ -106,7 +114,7 @@ Sandcastle runs `claude --print --output-format stream-json` inside ephemeral Do
 
 ### Topology B: Router & `agy` inside the Docker container
 - **Prefer in-memory `stream-json` pool:** Container filesystems (`~/.gemini/antigravity-cli/`) are wiped when the container exits. An in-memory `stream-json` pool gives full multi-turn cache reuse within `sandcastle.run()` without needing volume mounts.
-- **Parallel worktrees — never use `-c` / `--continue`:** If multiple containers share a mounted `CODEX_GATEWAY_AGY_HOME`, `last_conversations.json` keys the most recent conversation by `cwd` (`/tmp`), causing parallel containers to collide. Always use explicit `--conversation <id>` or dedicated `stream-json` child processes.
+- **Parallel worktrees — never use `-c` / `--continue`:** If multiple containers share a mounted `AGY_HOME` (or `CODEX_GATEWAY_AGY_HOME` mapped to `AGY_HOME`), `last_conversations.json` keys the most recent conversation by `cwd` (`/tmp`), causing parallel containers to collide. Always use explicit `--conversation <id>` or dedicated `stream-json` child processes.
 - **Auth without an OS keyring:** Docker containers lack macOS Keychain / Linux secret services. Use `GEMINI_API_KEY` (Gemini API models only) or mount/proxy `~/.gemini/antigravity-cli/` OAuth credentials (or keep `agy` on the host).
 - **Nested sandboxing:** Unprivileged user namespaces (`nsjail`) are typically disabled inside Docker, so `agy`'s `--sandbox` / `--mode=auto` falls back to `default` (`request-review`). Keep `--dangerously-skip-permissions` on the router's `agy` invocation and treat the Sandcastle container as the security boundary.
 - **Worktree isolation:** Keep `cwd: '/tmp'` when spawning `agy` inside the container so `agy` does not read `.agents/`, `AGENTS.md`, or `GEMINI.md` from Sandcastle's mounted worktree.
