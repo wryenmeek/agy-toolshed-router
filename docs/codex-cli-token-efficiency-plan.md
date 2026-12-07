@@ -15,12 +15,26 @@ Define the configuration, invocation flags, caching strategy, and container adju
 
 ## 1. Router Architecture Decision (`agy-toolshed-router` vs. Codex CLI)
 
-- **Current router behavior**: `lib/request-worker.js` serves Anthropic-compatible `/v1/messages` and routes Codex models through `claude-code-proxy` (forwarding reasoning effort via `output_config.effort` or `[sidequest-route ... effort=low]`).
+- **Current router behavior**: `lib/request-worker.js` currently only handles `/healthz`, `/v1/models`, and `/v1/messages` (routing Codex models through `claude-code-proxy` via `output_config.effort` or `[sidequest-route ... effort=low]`). Any `POST /v1/responses` sent to `:18764` silently falls through to `api.anthropic.com`, and `makeServer()` has no WebSocket `upgrade` handler.
 - **Codex CLI protocol requirement**: Current Codex CLI releases **only** support `wire_api = "responses"` (`/v1/responses` over WebSocket/HTTP); `wire_api = "chat"` and Chat Completions-only endpoints are rejected ([Models](https://developers.openai.com/codex/models)).
-- **Model catalog drift**: `lib/runtime.js` (`MODEL_WINDOW_POLICY`) currently lists `gpt-5.6-sol`, `gpt-5.6-terra`, `gpt-5.6-luna`, and `gpt-6-astra`, whereas OpenAI retired `gpt-5.6-sol` and `gpt-5.6-terra` from the Codex picker on December 2, 2026 in favor of `gpt-6.2-sol` / `gpt-6.1-terra` ([Models](https://developers.openai.com/codex/models)).
+- **Model catalog drift**: `DEFAULT_MODELS` (`gpt-5.6-sol`, `gpt-5.6-terra`, `gpt-5.6-luna`, `gpt-6-astra`) in both `lib/request-worker.js` and `lib/commands.js`, alongside `MODEL_WINDOW_POLICY` in `lib/runtime.js`, still lists `gpt-5.6-*`, whereas OpenAI retired `gpt-5.6-sol` and `gpt-5.6-terra` from the Codex picker on December 2, 2026 in favor of `gpt-6.2-sol` / `gpt-6.1-terra` ([Models](https://developers.openai.com/codex/models)).
+- **Usage observability gap**: `lib/usage-observability.js` only parses Anthropic cache fields (`cache_read_input_tokens`, `cache_creation_input_tokens`); Option B requires mapping Responses API `cached_tokens` into those metrics.
 - **Required architectural choice** before implementation:
-  - **Option A (Bypass router for Codex CLI)**: Claude Code uses `agy-toolshed-router` (`/v1/messages`), while `codex exec` inside Sandcastle talks directly to OpenAI's Responses API (or a dedicated Responses-compatible proxy).
-  - **Option B (Extend router)**: Add a `/v1/responses` route/passthrough (including WebSocket upgrade support) to `agy-toolshed-router` and update `MODEL_WINDOW_POLICY`.
+  - **Option A (Bypass router for Codex CLI)**: Claude Code uses `agy-toolshed-router` (`/v1/messages`), while `codex exec` inside Sandcastle talks directly to OpenAI's Responses API (or a dedicated Responses-compatible proxy). `lib/request-worker.js` should explicitly reject `/v1/responses` with `501` or `404` rather than silently forwarding to `api.anthropic.com`.
+  - **Option B (Extend router)**: Add a `/v1/responses` route/passthrough to `agy-toolshed-router`, update `DEFAULT_MODELS` and `MODEL_WINDOW_POLICY`, and map Responses `cached_tokens` in `lib/usage-observability.js`. HTTP-only `/v1/responses` requires `supports_websockets = false` in `[model_providers.<id>]` unless a WebSocket `upgrade` proxy handler is added to `makeServer()`.
+
+### Router Settings-Validation & Profile Contract
+
+- **Profile (`$CODEX_HOME/router.config.toml`)**: When routing Codex CLI through a local or host Responses endpoint, define a dedicated profile with:
+  - `model_provider` (referencing `[model_providers.<id>]`)
+  - `base_url` (e.g., `http://127.0.0.1:18764/v1` or `http://host.docker.internal:18764/v1`)
+  - `wire_api = "responses"`
+  - `supports_websockets = false` (required for HTTP-only `/v1/responses` proxies)
+  - `model_reasoning_effort = "low"`
+  - `web_search = "disabled"`
+- **`doctor` validation checks**:
+  - Run `codex exec --strict-config` (optionally with `--ignore-user-config` / `--ignore-rules` in clean environments) against `$CODEX_HOME/config.toml` and any `-p` profile to catch unknown or deprecated keys before execution.
+  - Check for `OPENAI_BASE_URL` environment variable conflicts that could override or collide with `base_url` in `router.config.toml`.
 
 ---
 
@@ -40,14 +54,17 @@ Define the configuration, invocation flags, caching strategy, and container adju
 | **Tool output cap** | `tool_output_token_limit` | `4000`–`6000` | Caps tokens stored per tool output (sample uses `12000`) ([Sample Configuration](https://developers.openai.com/codex/config-file/config-sample)). **Caveat**: per-tool-call only, and `code_mode` paths can bypass it (`openai/codex#42367`), so still instruct the agent to filter noisy test/build output. |
 | **Project docs** | `project_doc_max_bytes` | `0` (in Claude harness) or `4096` | Limits `AGENTS.md` bytes embedded on turn 1 (default `32768`) ([Sample Configuration](https://developers.openai.com/codex/config-file/config-sample), [Pricing](https://developers.openai.com/codex/pricing)). |
 | **Web search** | `web_search` | `"disabled"` | Turns off the web search tool (default `"cached"`; note `--yolo` / full-access defaults web search to `"live"` unless explicitly set) ([Web search](https://developers.openai.com/codex/web-search), [Sample Configuration](https://developers.openai.com/codex/config-file/config-sample)). |
-| **Multi-agent** | `[agents] enabled` | `false` | Disables multi-agent spawning tools (default `true`) ([Configuration Reference](https://developers.openai.com/codex/config-file/config-reference), [Subagents](https://developers.openai.com/codex/agent-configuration/subagents)). |
+| **Multi-agent** | `[agents] enabled`, `[features] multi_agent` | `false` | Disables multi-agent spawning tools (default `true`); note that workspace-managed cloud policies take precedence over local config ([Configuration Reference](https://developers.openai.com/codex/config-file/config-reference), [Subagents](https://developers.openai.com/codex/agent-configuration/subagents)). |
 | **Skills** | `[skills] include_instructions` | `false` | Omits the automatic skills instructions block (default `true`); also cap `max_context_tokens` (default 2% of context window, max `10000`) and disable bundled skills via `[skills.bundled] enabled = false` ([Configuration Reference](https://developers.openai.com/codex/config-file/config-reference), [Build skills](https://developers.openai.com/codex/build-skills), [Sample Configuration](https://developers.openai.com/codex/config-file/config-sample)). |
 | **Memories & Vision** | `[features] memories`, `view_image` | `false` | Keeps memories off and disables the built-in image viewer when vision isn't needed ([Sample Configuration](https://developers.openai.com/codex/config-file/config-sample)). |
 | **MCP servers** | `[mcp_servers]` | Empty / `enabled = false` | Every MCP server adds context to messages and consumes usage; disable unused servers or narrow via `enabled_tools`, `omit_tools_from = ["direct"]`, `tool_input_schema_max_bytes` (default `5000`), and per-tool `output_token_limit` ([Pricing](https://developers.openai.com/codex/pricing), [Sample Configuration](https://developers.openai.com/codex/config-file/config-sample)). |
 
 ### `codex exec` Invocation Rules
 
-- **Approval flag placement**: `--ask-for-approval` (`-a`) is a global flag on `codex` ([Developer commands](https://developers.openai.com/codex/developer-commands)) and has had subcommand parsing issues when placed *after* `exec` (`openai/codex#13614`). Prefer `-c approval_policy="never"` or `codex -a never exec ...`.
+- **Approval flag placement**: `--ask-for-approval` (`-a`, e.g., `on-request` | `never`) is a top-level `codex` flag absent from `codex exec` ([Developer commands](https://developers.openai.com/codex/developer-commands)) and has had subcommand parsing issues when placed *after* `exec` (`openai/codex#13614`). Prefer `-c approval_policy="never"` over `-a`.
+- **Config validation & isolation flags**:
+  - `--strict-config`: Fails fast on invalid or unrecognized keys in `$CODEX_HOME/config.toml` and `-p` profiles; use as the config-validation gate.
+  - `--ignore-user-config` / `--ignore-rules`: Ignores ambient user config or project rules when deterministic/isolated runs are required.
 - **Other key flags**:
   - `--profile <name>` (`-p`): Layers `$CODEX_HOME/<name>.config.toml` on top of base config ([Developer commands](https://developers.openai.com/codex/developer-commands)). **Caveat**: Put compaction settings (`model_post_turn_compact_threshold_percent`) at the **top level** of `$CODEX_HOME/config.toml` rather than inside a profile, as some versions ignore compaction keys in profiles.
   - `--ephemeral`: Avoids persisting session rollout files to disk ([Non-interactive mode](https://developers.openai.com/codex/non-interactive-mode)); omit when you intend to `resume`.
@@ -58,7 +75,7 @@ Define the configuration, invocation flags, caching strategy, and container adju
 
 ## 3. Maximizing Prompt Cache Utilization
 
-On GPT-5.6+ / GPT-6.x, cached input tokens cost **0.05×–0.1×** the uncached rate (**90%–95% discount**), while 30-minute cache writes cost **1.25×** (and 12-hour writes cost **2.5×** on the Responses API) ([Prompt caching](https://developers.openai.com/api/docs/guides/prompt-caching)).
+On GPT-5.6+ / GPT-6.x, cached input tokens cost **0.05×–0.1×** the uncached rate (**90%–95% discount**), while 30-minute cache writes cost **1.25×** and 12-hour writes cost **2.5×** on the Responses API (this rate **replaces** the standard uncached input rate for written tokens) ([Prompt caching](https://developers.openai.com/api/docs/guides/prompt-caching)).
 
 ### Prefix Stability Rules (Append-Only)
 
@@ -89,7 +106,7 @@ When a Claude Code harness runs inside a **Sandcastle Docker container** (bind-m
    - Explicitly set `web_search = "disabled"` in `config.toml` so full-access mode does not default web search to `"live"` ([Sample Configuration](https://developers.openai.com/codex/config-file/config-sample)).
 2. **Seed a writable `$CODEX_HOME` (don't mount it read-only if resuming)**:
    - Fresh containers lack `~/.codex/config.toml` and fall back to defaults. Seed `$CODEX_HOME/config.toml` inside a **writable** container directory (e.g., `/tmp/codex-home` copied from a baked template at container start). A read-only `$CODEX_HOME` blocks SQLite/session writes and breaks `codex exec resume`.
-   - Pass `--trust` if loading project-scoped `.codex/config.toml` in a newly created worktree ([Non-interactive mode](https://developers.openai.com/codex/non-interactive-mode)).
+   - To trust a newly created worktree's project-scoped `.codex/config.toml` (`codex-cli 0.155.1` has no `codex exec --trust` flag), configure `[projects."<path>"] trust_level = "trusted"` in `$CODEX_HOME/config.toml` or pass `-c 'projects."<path>".trust_level="trusted"'` ([Non-interactive mode](https://developers.openai.com/codex/non-interactive-mode)).
 3. **Mount the Sandcastle worktree to a fixed container path (`/workspace`)**:
    - Codex embeds `cwd` in its prompt context. Changing the mounted worktree path per container busts cross-container prefix caching; always bind-mount to a fixed path like `/workspace`.
    - **Important**: Cross-container caching only activates if the shared static prefix is **≥ 1,024 visible tokens**. If you strip `AGENTS.md`, skills, and MCPs down to ~100 tokens for single-shot runs, cross-container caching won't trigger regardless of mount path—optimize for minimal prompt size (< ~220 tokens) in that case instead ([Prompt caching](https://developers.openai.com/api/docs/guides/prompt-caching)).
@@ -98,11 +115,11 @@ When a Claude Code harness runs inside a **Sandcastle Docker container** (bind-m
 5. **Safe multi-turn `codex exec resume` inside the container**:
    - Omit `--ephemeral`, capture `session_id` from `--json` (`thread.started`), and resume with:
      ```bash
-     codex -a never exec resume <SESSION_ID> -m <model> -c model_reasoning_effort="low" "<follow-up>"
+     codex exec resume <SESSION_ID> -m <model> -c approval_policy="never" -c model_reasoning_effort="low" "<follow-up>"
      ```
-   - Passing `-m` and `-c model_reasoning_effort=...` explicitly prevents `resume` from silently reverting to `config.toml` defaults (`openai/codex#32061`), and using `<SESSION_ID>` avoids `--last` races if Claude runs parallel workers.
+   - **Flag caveat (`codex-cli 0.155.1`)**: `codex exec resume` does **not** accept `-p/--profile`, `-a`, `-s`, or `-C`; rely on top-level `$CODEX_HOME/config.toml` or `-c` overrides. Passing `-m` and `-c model_reasoning_effort=...` explicitly prevents `resume` from silently reverting to `config.toml` defaults (`openai/codex#32061`), and using `<SESSION_ID>` avoids `--last` races if Claude runs parallel workers.
 6. **Container credentials & networking**:
-   - **Security warning**: With `--sandbox danger-full-access`, shell commands run by Codex can read `$CODEX_HOME/auth.json` on disk. Never share a single writable `auth.json` across parallel containers (token refresh races), and restrict container egress (or use a host-side proxy that injects credentials only for `api.openai.com`) ([Maintain Codex account auth in CI/CD](https://www.codex-docs.com/en/docs/auth/ci-cd-auth)).
+   - **Security warning**: With `--sandbox danger-full-access`, shell commands run by Codex can read `$CODEX_HOME/auth.json` on disk. Never share a single writable `auth.json` across parallel containers (token refresh races), and restrict container egress (or use a host-side proxy that injects credentials only for `api.openai.com`) ([Codex authentication & CI/CD](https://developers.openai.com/codex/auth)).
    - Allow WebSocket upgrades to `api.openai.com` / `chatgpt.com` (or use `host.docker.internal` with `--add-host=host.docker.internal:host-gateway` on Linux if routing to a host Responses proxy).
 
 ---
@@ -130,6 +147,7 @@ check_for_update_on_startup = false
 [features]
 view_image = false
 memories = false
+multi_agent = false
 
 [agents]
 enabled = false
