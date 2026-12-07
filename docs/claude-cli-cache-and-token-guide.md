@@ -14,7 +14,7 @@ Claude Code sends the full request prefix on every turn in three ordered layers:
 
 Caching uses **exact prefix matching**. Any change to an earlier layer, or to the model, speed (`fastMode`), or effort level (on models without cache-preserving effort), invalidates everything after it.
 
-### Core Settings (`~/.claude/settings.json` or `.claude/settings.json`)
+### Core Settings (`~/.claude/settings.json`, `.claude/settings.json`, or `.claude/settings.local.json`)
 
 | Setting / Env Var | Recommended Value | Why |
 | :--- | :--- | :--- |
@@ -24,8 +24,8 @@ Caching uses **exact prefix matching**. Any change to an earlier layer, or to th
 | `model` | `"sonnet"` (daily) / `"opus"` or `"fable"` (hard tasks) | Avoid `"opusplan"` if you toggle plan mode often (every toggle switches models and busts the cache). |
 | `effortLevel` / `CLAUDE_CODE_EFFORT_LEVEL` | `"medium"` or `"low"` | Thinking tokens bill as output tokens. Lower effort for routine tasks; use `ultrathink` or `/effort high` only when needed. |
 | `autoCompactEnabled` | `true` | Automatically summarizes history before hitting context limits. |
-| `autoCompactWindow` / `CLAUDE_CODE_AUTO_COMPACT_WINDOW` | `325000`–`400000` | Prevents re-sending massive 800K+ contexts on every turn (1M models default near ~400K as of v2.1.334). |
-| `CLAUDE_CODE_SUBAGENT_MODEL` | `"haiku"` | Prevents subagents from inheriting expensive Opus/Fable models. |
+| `autoCompactWindow` / `CLAUDE_CODE_AUTO_COMPACT_WINDOW` | `325000`–`400000` (project-local) | Prevents re-sending massive 800K+ contexts on every turn (1M models default near ~400K as of v2.1.334). Prefer project-local `"autoCompactWindow": 325000`; avoid setting `CLAUDE_CODE_AUTO_COMPACT_WINDOW` globally. |
+| `CLAUDE_CODE_SUBAGENT_MODEL` | `"haiku"` (direct Anthropic only) | Prevents subagents from inheriting expensive Opus/Fable models. **Do not set with `model-gateway`**—it routes subagents to Anthropic passthrough, bypassing Codex/AGY/Grok gateway models. |
 | `MAX_THINKING_TOKENS` | `"8000"` (fixed-budget models only) | Caps thinking on older fixed-budget models. Ignored by adaptive-reasoning models (Opus/Sonnet/Haiku 5.5, Fable), which use `effortLevel`. |
 | `DISABLE_AUTOUPDATER` | `"1"` (optional) | Avoids background upgrades changing the system prompt/tools unexpectedly on next launch. |
 
@@ -65,14 +65,15 @@ Configured via `model-gateway env --write-project` (writes to `.claude/settings.
 
 ### Backend-Specific Tuning
 
-* **Use `[1m]` picker IDs** (e.g., `claude-gpt-5.6-terra[1m]`, `claude-agy-gemini-3.1-pro[1m]`) except `claude-agy-gpt-oss-120b` (128K). The gateway strips `[1m]` before forwarding.
-* **Set `"autoCompactWindow": 325000`:**
+* **Use `[1m]` picker IDs when `gatewayAdvertisedWindow > 200000`:** In [`lib/runtime.js`](../lib/runtime.js), any gateway model whose `gatewayAdvertisedWindow(id) > 200000` (`CODEX_UNKNOWN_MODEL_WINDOW`) gets `[1m]` appended to its picker ID (e.g., `claude-gpt-5.6-terra[1m]`, `claude-agy-gemini-3.1-pro[1m]`), while ≤200K models (such as `claude-agy-gpt-oss-120b` at 128K) omit `[1m]`. The gateway strips `[1m]` before forwarding.
+* **Set `"autoCompactWindow": 325000` (project-local, not global):**
   * **Codex** has a measured 920,012-token limit, and late-session Codex WebSocket compaction turns fail more often ([`commands.js`](../lib/commands.js#L1540-L1545)). Compacting around `292K` avoids this.
   * **AGY Gemini** (`agy-backend.js`) translates to Gemini `generateContent` / `agy` CLI without Anthropic `cache_control` breakpoints, so compacting early directly saves input tokens.
 * **Effort mapping (`effortLevel`):**
-  * **AGY API/Gemini** maps `effort` to `thinkingBudget`: `high` → `8192`, `medium` → `4096`, `low` → `1024`.
-  * **AGY CLI** forwards `--effort` (defaults Gemini 3.x to `low` if unset).
-* **Avoid legacy overrides:** Do **not** set `CLAUDE_CODE_AUTO_COMPACT_WINDOW: "950000"` or `CLAUDE_CODE_MAX_CONTEXT_TOKENS: "920000"`.
+  * **AGY Gemini API** ([`lib/agy-backend.js`](../lib/agy-backend.js)) maps `effort === 'high' ? 8192 : effort === 'medium' ? 4096 : 1024`, so `xhigh`/`max` silently downgrade to `1024` (`low`).
+  * **AGY CLI** ([`lib/request-worker.js`](../lib/request-worker.js)) forwards `--effort` when set, and only defaults `gemini-3.1`, `gemini-3.6`, `gemini-3.7`, and `gemini-3.8` to `--effort low` when unset.
+  * **Grok & Codex:** [`lib/grok-backend.js`](../lib/grok-backend.js) forwards `request.reasoning = { effort }` for reasoning-capable Grok models, and Codex forwards `output_config.effort` to the upstream Codex session.
+* **Avoid global / legacy overrides:** Do **not** set `CLAUDE_CODE_AUTO_COMPACT_WINDOW` globally (or legacy `CLAUDE_CODE_AUTO_COMPACT_WINDOW: "950000"` / `CLAUDE_CODE_MAX_CONTEXT_TOKENS: "920000"`), and do **not** set `CLAUDE_CODE_SUBAGENT_MODEL: "haiku"` (which routes subagents to Anthropic passthrough, bypassing Codex/AGY/Grok gateway models).
 * **Restart required:** Fully restart Claude Code after editing `settings.local.json` or updating `gateway-models.json` (`/reload-plugins` does not reload `/model` or `env`).
 
 ---
@@ -82,10 +83,10 @@ Configured via `model-gateway env --write-project` (writes to `.claude/settings.
 ### Dynamic Workflows & Code Mode (Keep Noise in JS Variables)
 
 * **Dynamic Workflows** (`enableWorkflows: true`): Claude writes a JS script (`agent()`, `pipeline()`, `parallel()`) in an isolated runtime. **Intermediate results stay in JS variables**, returning only the final summary to your main context.
-  * **Use selectively (`ultracode:` per prompt)** for large fan-outs (audits, 100+ file migrations, multi-source research, iterative fix loops). Avoid `/effort ultracode` session-wide on small tasks (each `agent()` call has its own system-prompt overhead).
+  * **Use selectively (`ultracode:` per prompt)** for large fan-outs (audits, 100+ file migrations, multi-source research, iterative fix loops). Note that `ultracode` is an interactive `/effort` keyword (not a `claude --effort` CLI flag); avoid `/effort ultracode` session-wide on small tasks (each `agent()` call has its own system-prompt overhead).
   * **Fan-out cache sharing:** Sibling `agent()` calls with identical model, effort, agent type, tools, schema, and working directory share a cache; Claude Code staggers launches by up to `CLAUDE_CODE_WORKFLOW_PREFIX_STAGGER_MS` (`5000` ms) so siblings hit the first agent's warmed cache (`5m` TTL).
   * **Save & reuse:** Press `s` in `/workflows` to save scripts to `.claude/workflows/<name>.js` and pass parameters via `args`.
-* **Code Mode** (`CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=1`): Lets Claude write JS to chain/filter tool calls in one step and return only the needed slice.
+* **Code Mode** (`CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=1`): Lets Claude write JS to chain/filter tool calls in one step and return only the needed slice. **User-settings / direct-Anthropic only:** `CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=1` is ignored in project settings, cannot be used through `model-gateway` (Codex/AGY), and does not run in `-p` / Sandcastle headless sessions.
 
 ### Daily Session Habits
 
@@ -102,27 +103,30 @@ Configured via `model-gateway env --write-project` (writes to `.claude/settings.
 
 ### A. Local `model-gateway` Project (`.claude/settings.local.json`)
 
+Do **not** paste a manual `env` block or hardcode model pins. Run the gateway CLI so [`lib/pins.js`](../lib/pins.js) probes your installed Claude CLI (for example `claude-opus-5-5[1m]`, `claude-sonnet-5-5[1m]`, and `claude-fable-5[1m]` on CLI `2.1.332`), registers the project in `wired-projects.json`, removes `LEGACY_ENV_BLOCK` keys, and syncs RC-compatibility URLs:
+
+```bash
+node "${CLAUDE_PLUGIN_ROOT}/bin/model-gateway.js" env --write-project
+# or: node "${CLAUDE_PLUGIN_ROOT}/bin/model-gateway.js" setup --scope project
+```
+
+Then add these non-gateway keys alongside the gateway-managed `"env"` block in `.claude/settings.local.json`:
+
 ```json
 {
   "effortLevel": "medium",
   "autoCompactEnabled": true,
   "autoCompactWindow": 325000,
-  "promptCacheTtl": "1h",
   "subagentPromptCacheTtl": "5m",
   "idleCompaction": true,
   "env": {
-    "ANTHROPIC_BASE_URL": "http://127.0.0.1:18764",
-    "CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY": "1",
-    "CLAUDE_CODE_DISABLE_NONSTREAMING_FALLBACK": "1",
-    "ENABLE_TOOL_SEARCH": "true",
-    "CLAUDE_CODE_MAX_OUTPUT_TOKENS": "64000",
-    "CLAUDE_CODE_SUBAGENT_MODEL": "haiku",
-    "ANTHROPIC_DEFAULT_OPUS_MODEL": "claude-opus-5[1m]",
-    "ANTHROPIC_DEFAULT_SONNET_MODEL": "claude-sonnet-5[1m]",
-    "ANTHROPIC_DEFAULT_FABLE_MODEL": "claude-fable-5-1[1m]"
+    "_comment": "Populated and maintained by `model-gateway env --write-project` — do not hardcode pins or CLAUDE_CODE_SUBAGENT_MODEL here"
   }
 }
 ```
+
+> [!NOTE]
+> Omit `"promptCacheTtl": "1h"` and `"CLAUDE_CODE_SUBAGENT_MODEL": "haiku"` from `model-gateway` projects: `promptCacheTtl` is ignored by Codex/AGY/Grok and forces `1h` write pricing on API-key/overage fallback, while `CLAUDE_CODE_SUBAGENT_MODEL: "haiku"` routes subagents to Anthropic passthrough instead of gateway models.
 
 ### B. Sandcastle Docker Container (`.claude/settings.json`)
 
@@ -158,7 +162,7 @@ Configured via `model-gateway env --write-project` (writes to `.claude/settings.
 
 ### Mining Session History to Design the JSON Schema
 
-Inspect local transcripts (`~/.claude/projects/<project-slug>/<session-id>.jsonl`) and `model-gateway` logs (`~/.claude/model-gateway/request-body/`) for four patterns:
+Inspect local transcripts (`~/.claude/projects/<project-slug>/<session-id>.jsonl`) for four patterns (note: `~/.claude/model-gateway/request-body/` only stores per-session high-water byte counts `{ "value": <max_bytes>, "observed_at": "<iso>" }` via [`lib/usage-observability.js`](../lib/usage-observability.js), not request payloads or transcripts):
 
 1. **Oversized `tool_result` blocks (>2–4 KB)** (e.g., test/build/lint stdout, large `Grep` dumps) → store `{ status, failed_names, summary, raw_log_path }` under `test_runs` / `checks`.
 2. **Files `Read` multiple times in one session** (especially post-`/compact`) → store `{ path, purpose, key_exports, line_ranges }` under `file_index` / `symbols`.
