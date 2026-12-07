@@ -1,117 +1,121 @@
-# AI Coding Agent Infrastructure: Planning Reference
+# Cross-CLI Settings Validation & Router Profile Planning Reference
 
-*Consolidated from session research (December 2026)*
-
----
-
-## 1. Local Proxies & Gateways
-
-### Architectural Trade-offs
-
-| Approach | Examples | Harness Ownership | Auth / ToS Posture | Telemetry & Cost Control |
-| :--- | :--- | :--- | :--- | :--- |
-| **Subprocess CLI Proxy** | [`agy-toolshed-router`](../README.md), `claude-max-api-proxy`, `openclaw-claude-proxy`, `gemini_proxy` | **Two harnesses** (outer client + inner CLI runtime) | **Safer** (official CLI handles its own OAuth) | **Split** (outer sees routes/bytes; inner CLI owns tokens/cache) |
-| **Direct-Inference Gateway** | `CLIProxyAPI`, `magpie`, `9router`, `antigravity-claude-proxy` | **Single harness** (your preferred CLI owns 100%) | **Fragile / ToS risk** (extracted OAuth / internal endpoints) | **Unified** (exact `usage`, cache hits, quotas on the wire) |
-| **Pure Config Manager** | `coder-config`, `agentsync`, `skillshare` | Native CLIs only | Native CLIs only | **Fragmented** (native per-CLI logs; helps via MCP/rule scoping) |
+*Consolidated planning reference for `claude` (`2.1.332`), `codex` (`0.155.1`), `agy` (`1.5.25`), and `copilot` (`1.0.119`). This document does not change runtime behavior.*
 
 > [!NOTE]
-> A pure config manager can fix **double-config drift** (syncing MCPs, `AGENTS.md`, skills, permissions), but it **cannot** fix subprocess-proxy runtime issues (cache busting, spawn latency, split telemetry, or lost API parameters).
+> **Related Planning & Policy Documents**
+> - [Claude Code CLI: Cache, Token Budget & Gateway Reference](./claude-cli-cache-and-token-guide.md)
+> - [Codex CLI Token & Cache Efficiency Planning Reference](./codex-cli-token-efficiency-plan.md)
+> - [AGY CLI Token Efficiency, Cache Utilization & Sandbox Planning Reference](./agy-cli-token-and-cache-plan.md)
+> - [Repository Ownership and Support Policy](./ownership-policy.md) & [Automated Upstream Rebase and Compatibility Plan](../plan.md)
 
-### Deep-Dive Comparison: `magpie` vs. `9router` vs. `CLIProxyAPI`
+---
 
-| Dimension | `CLIProxyAPI` | `magpie` | `9router` |
+## 1. `agy-toolshed-router` (`model-gateway`) Architecture
+
+`agy-toolshed-router` is a **hybrid Anthropic-compatible gateway**, not a generic multi-protocol proxy like `LiteLLM` or `magpie`. It owns a single replacement distribution identity (see [ownership-policy.md](./ownership-policy.md)) and routes requests from Claude Code across four backend paths:
+
+- **Public Gateway Shim (`:18764`, `PUBLIC_SHIM_PORT` / `CODEX_GATEWAY_PORT`):** Serves Anthropic-compatible `/v1/messages`, `/v1/models`, and `/healthz` endpoints in [`lib/request-worker.js`](../lib/request-worker.js) and [`lib/runtime.js`](../lib/runtime.js).
+- **Codex Backend (`:18765`, `PROXY_PORT` / `CODEX_GATEWAY_PROXY_PORT`):** Delegates `gpt-*` / Codex models to the `claude-code-proxy` binary (`PROXY_BIN`).
+- **Direct HTTP Backends:** Routes Grok (`claude-grok-*`, [`lib/grok-backend.js`](../lib/grok-backend.js)) and direct Gemini API calls over HTTP.
+- **AGY Subprocess CLI Backend:** Routes `claude-agy-*` / `gemini-*` / `gpt-oss-*` models by spawning `agy` as a `stream-json` subprocess ([`lib/agy-backend.js`](../lib/agy-backend.js), [`lib/request-worker.js`](../lib/request-worker.js)).
+- **Settings Wiring & Pins:** [`lib/settings-wiring.js`](../lib/settings-wiring.js) and [`lib/pins.js`](../lib/pins.js) manage project-local `.claude/settings.local.json` (default scope) using `STATIC_ENV_BLOCK` (`CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY`, `CLAUDE_CODE_DISABLE_NONSTREAMING_FALLBACK`, `ENABLE_TOOL_SEARCH`, `CLAUDE_CODE_MAX_OUTPUT_TOKENS`) and `PIN_ALIASES` (`ANTHROPIC_DEFAULT_OPUS_MODEL`, `ANTHROPIC_DEFAULT_SONNET_MODEL`, `ANTHROPIC_DEFAULT_FABLE_MODEL`).
+- **Usage & OTel Observability:** [`lib/usage-observability.js`](../lib/usage-observability.js) emits structured OpenTelemetry logs (`gateway.tool_result.usage`, `gateway.mcp.footprint`) to `http://127.0.0.1:4318/v1/logs` and tracks rate-limit headers and per-session context snapshots.
+
+### CLI Support Status
+
+| CLI | Target Version | `agy-toolshed-router` Support | Transport / Integration Model |
 | :--- | :--- | :--- | :--- |
-| **Runtime** | Headless Go engine + SDK | All-in-one Go gateway + GUI/TUI/CLI | Next.js / Node.js app + dashboard |
-| **Config Mgmt** | None (use `ProxyPal`, `EasyCLIProxyAPI`, `Quotio`) | Rewrites 50+ agent configs atomically + profiles | Manual endpoint (`:20128/v1`) |
-| **Fallback** | Multi-account pool, **no silent model downgrade** | Account failover + nested routing groups + intent routing | **3-tier waterfall** (Subscriptions → Cheap → Free) |
-| **Payload** | Pass-through fidelity (`cache_control` preserved) | Optional **local privacy masking** (rules + 1.6 GB model) | **RTK Token Saver** (compresses `tool_result`s) + Caveman |
-| **Telemetry** | Management API v8 + external SQLite panels | Built-in cost/quota tracking + **OTLP export** | Built-in quota countdown + cost/tier UI |
-
-**Key Gotchas:**
-- **`CLIProxyAPI`:** Round-robin breaks Anthropic 5m prompt caching unless **session affinity** is enabled; strict pass-through causes `400`s on parameter mismatches (`max_tokens` vs `max_completion_tokens`, `defer_loading`, `metadata`) until `payload.filter` is configured; datacenter egress IPs hit Antigravity Gemini regional blocks; 5 bad management keys trigger a 30m IP ban.
-- **`magpie`:** Gateway (`127.0.0.1:3425`) is a single point of failure for wired agents; config-patching across 50+ apps is fragile (some must be closed, some must be running); no `/v1/files` endpoint (forces inline base64 images); auto-scans local CLI sign-ins/Keychain unless `MAGPIE_NO_ACCOUNTS=1` is set; does not manage MCPs/rules/skills.
-- **`9router`:** OpenAI→Claude usage normalization can skew/zero cache-hit reporting; HTTP `200` soft-errors from relays can halt fallback; RTK/modality stripping alters payloads; free tiers are volatile/throttled; heavy Next.js runtime/build footprint.
+| **`claude`** | `2.1.332` | **Primary client** | Native `/v1/messages` + `/v1/models` via `ANTHROPIC_BASE_URL=http://127.0.0.1:18764` |
+| **`codex`** | `0.155.1` | **Partial (API backend via `claude-code-proxy`; standalone CLI unsupported)** | Router exposes `/v1/messages` → `:18765`, whereas `codex` CLI requires `/v1/responses` (`wire_api = "responses"`) |
+| **`agy`** | `1.5.25` | **Supported (subprocess backend)** | Spawned by `request-worker.js` with `stream-json` I/O |
+| **`copilot`** | `1.0.119` | **Unsupported / External** *(0 matches in `lib/`)* | Runs standalone or via native BYOK `providers` / `COPILOT_PROVIDER_*`; not wired into `model-gateway` |
 
 ---
 
-## 2. Multi-Agent CLI Orchestrators
+## 2. Per-CLI Settings & Validation Matrix
 
-| Project | Architecture | Strengths | Key Gotchas & Assumptions |
+Use this matrix when implementing `doctor` validation checks and auditing local CLI configurations before starting router or sandboxed sessions.
+
+| CLI (`Version`) | Config Paths & Precedence *(highest → lowest)* | Router-Compatibility Checks | Harmful / Conflicting Keys to Flag in `doctor` |
 | :--- | :--- | :--- | :--- |
-| **`Enderfga/claw-orchestrator`** (`clawo`) | Headless Node 22+ runtime (CLI, MCP, ACP, A2A, HTTP) | Cross-engine delegation (`claude`, `codex`, `agy`, `grok`, `opencode`), planner/executor split, `fallbackEngines`, session-scoped MCPs, `maxBudgetUsd` across trees, per-turn JSONL ledger, independent verification contracts | Privileged local daemon (`~/.openclaw/server-token`); tight coupling to upstream CLI flags/versions; single-user local runtime; no native TUI pane takeover |
-| **`awslabs/cli-agent-orchestrator`** (CAO) | Python `cao-server` + `tmux` sessions | Role-based tool restrictions, workflows, OTel support, Kiro Crew & AWS/EKS scaling | **Asymmetric enforcement:** Hard on Claude/Kiro/Copilot/OpenCode/Grok, **Soft (prompt-only)** on Codex/`agy`/Kimi; OTel silently no-ops without `otel` extra; no built-in dollar budgets or cross-vendor failover; Kiro-first defaults |
-| **`OrchestratorInc/agent-orchestrator`** (`ao`) | Go daemon + Desktop/Web/Mobile + Cloud | 35+ CLIs, Kanban (`Working → Needs you → In review → Ready to merge`), auto-routes CI/review comments to owning worktree | Worktree cleanup/orphan/stale-path edge cases; fork-remote PR attribution gaps; non-anonymous PostHog telemetry **ON by default**; assumes GitHub PRs on `origin`; no subscription pooling/failover |
-| **`stablyai/orca`** | Electron IDE + `orca` CLI + Mobile | 40+ CLIs in parallel git worktrees, embedded browser, batch diff comments, Slack/Linear/GitHub triggers | **Permission-bypass flags ON by default** (`--dangerously-skip-permissions`, etc.) despite worktrees not isolating processes/network/credentials; telemetry ON by default; cloud relay via US/HK; CPU/timeout issues at high worktree counts |
-| **`ryderderder/orchestrator`** | Single-file Python + `tmux` | Official CLIs only (`claude`, `codex`, `grok`, `gemini`, `agy`), quota-aware routing (`orchestrator route`) | Minimal UI/ledger; relies on whatever quota data each CLI exposes |
-| **`dspv/caprock`** | Desktop + phone ledger | Sidecar that tracks subscription headroom and **cost per PR/session** across `Orca`/`Herdr` | Ledger/supervision only (pairs with a runner) |
+| **`claude`** (`2.1.332`) | 1. Process `env` (`ANTHROPIC_BASE_URL`, etc.)<br>2. CLI `--settings <json\|path>`<br>3. Project local: `.claude/settings.local.json`<br>4. Project shared: `.claude/settings.json`<br>5. User: `~/.claude/settings.json` | - Effective `ANTHROPIC_BASE_URL` resolves to `http://127.0.0.1:18764` (or RC-compat `http://api.anthropic.com`) without process-env shadowing<br>- `STATIC_ENV_BLOCK` keys match `lib/runtime.js`<br>- `PIN_ALIASES` point to valid gateway model IDs<br>- `CLAUDE_CODE_PROMPT_CACHE_TTL` matches workload (`5m` ephemeral / `1h` interactive) | - `DISABLE_PROMPT_CACHING*` or `CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS` (busts prefix cache)<br>- Process `ANTHROPIC_BASE_URL` shadowing `.claude/settings.local.json`<br>- Legacy `CLAUDE_CODE_AUTO_COMPACT_WINDOW=950000` (`LEGACY_ENV_BLOCK`)<br>- `model: "opusplan"` when toggling plan mode frequently (cache bust on switch)<br>- `autoMemoryEnabled: true` in ephemeral Docker containers |
+| **`codex`** (`0.155.1`) | 1. CLI flags (`-c key=val`, `-m`, `-p <profile>`)<br>2. Profile overlay (`$CODEX_HOME/<profile>.config.toml` or `[profiles.<name>]`)<br>3. Project: `.codex/config.toml` (trusted)<br>4. User: `$CODEX_HOME/config.toml` (`~/.codex/config.toml`) | - `wire_api = "responses"` (`/v1/responses` over HTTP/WS); reject Chat Completions-only endpoints<br>- Model IDs align with current catalog (`gpt-6.2-sol`, `gpt-6.1-terra`, `gpt-6-luna`; `MODEL_WINDOW_POLICY` in `lib/runtime.js` still lists retired `gpt-5.6-*` IDs)<br>- Compaction keys (`model_post_turn_compact_threshold_percent`) placed at **top level** of `config.toml`, not inside `[profiles.*]` | - `reasoning_effort` (invalid key; must be **`model_reasoning_effort`**)<br>- `wire_api = "chat"` (rejected by current Codex CLI)<br>- `service_tier = "fast"` / `"ultrafast"` (2x–8x credit burn)<br>- `web_search = "live"` (or implicit via `--yolo` without explicit `web_search = "disabled"`)<br>- Defaulting `model = "gpt-6-luna"` on complex coding tasks (multi-turn retry inflation)<br>- `--ask-for-approval` (`-a`) placed *after* `exec` subcommand |
+| **`agy`** (`1.5.25`) | 1. CLI flags (`--settings <json\|path>`, `--agent`, `--model`, `--effort`, `--mode`)<br>2. Workspace: `.gemini/` / `.agents/` / `AGENTS.md` / `GEMINI.md` *(avoided by `cwd: '/tmp'`)*<br>3. User: `~/.gemini/settings.json`, `~/.gemini/config/` | - Router spawns with `cwd: '/tmp'`, `--input-format stream-json`, `--output-format stream-json`, `--disable-slash-commands`, `--dangerously-skip-permissions`<br>- Minimal `--agent router-passthrough` (`tools: []`, `inheritMcp: false`, `inheritCustomizations: false`, `skills: []`)<br>- Session overrides passed via `--settings` (never persisted to user settings) | - Missing `--agent` isolation (loads ~10k–30k tokens of built-in tools, MCP schemas, and global rules per cold spawn)<br>- Unbounded `cwd` inside a repo tree (walks up to `.git` and injects `AGENTS.md`/`GEMINI.md`)<br>- `AGY_CLI_DISABLE_AUTO_UPDATE` unset in reproducible qualification runs<br>- Trusting unvalidated `~/.gemini/antigravity-cli/cache/models_cache.json` shapes |
+| **`copilot`** (`1.0.119`) | 1. CLI flags (`--reasoning-effort`, `--context`, `--auto-tier`, `--disable-builtin-mcps`, `--max-ai-credits`) & `COPILOT_*` env vars<br>2. Project local: `.github/copilot/settings.local.json`<br>3. Project shared: `.github/copilot/settings.json`<br>4. User: `~/.copilot/settings.json` | - **External to `agy-toolshed-router`** (0 matches in `lib/`): must not be wired to `:18764` unless a future adapter is built<br>- Use standalone GitHub auth or BYOK `providers` / `COPILOT_PROVIDER_*` | - **`reasoningEffort`** and **`promptCacheRetention`** — **do NOT exist** in `copilot help config` (flag as invalid/typo keys; use `effortLevel` / `--reasoning-effort`)<br>- `autoTier: "fast"` (legacy fallback to `"balance"`; prefer `"efficiency"` or `"balance"`)<br>- Unbounded built-in MCPs in headless runs (omit `--disable-builtin-mcps`) |
+
+### GitHub Copilot CLI (`1.0.119`) Verified Settings & Flags
+
+Because Copilot CLI is **unsupported by and external to `agy-toolshed-router`**, `doctor` should validate its standalone configuration independently against keys verified in `copilot help config`, `copilot --help`, and `copilot help environment`:
+
+- **Config files:** `~/.copilot/settings.json` (user), `.github/copilot/settings.json` (`--repo`), and `.github/copilot/settings.local.json` (`--local`).
+- **Model & reasoning:** `effortLevel` (`none | minimal | low | medium | high`, CLI `--reasoning-effort <level>`), `contextTier` (`default | long_context`, CLI `--context <tier>`), `autoTier` (`efficiency | balance | intelligence`, CLI `--auto-tier <preference>`), `fusionTier` (`standard | high | max`), and `planModel` (+ `planModelProviderId`).
+- **Compaction & MCP cache env vars:** `COPILOT_BACKGROUND_COMPACTION_THRESHOLD` (default `0.8`), `COPILOT_BUFFER_EXHAUSTION_THRESHOLD` (default `0.95`), and `COPILOT_MCP_TOOL_CACHE` (set `"false"` to disable process-wide MCP tool snapshot caching, or `disableToolCache: true` per server).
+- **Cost & tool guardrails:** `--disable-builtin-mcps`, `--max-ai-credits <credits>`, and BYOK `providers` (or `COPILOT_PROVIDER_*` + `COPILOT_MODEL`).
 
 ---
 
-## 3. Target Stack: Docker Sandcastle + MCP Gateway + OTel
+## 3. Optimized Router Profiles
 
-Using [`mattpocock/sandcastle`](https://github.com/mattpocock/sandcastle) (`sandcastle.run()`) with Docker gives you **git worktree isolation + OS/container sandboxing** without monolithic IDE lock-in.
+### A. Claude Code (`2.1.332`) — Local `model-gateway` vs. Sandcastle
 
-```
-[ Host Orchestrator (TypeScript / sandcastle.run()) ]
-         │
-         ├──► [ Sandcastle Container ]  (network: agent-internal, internal: true)
-         │       ├── Worktree bind mount (.sandcastle/worktrees/<id>)
-         │       ├── infigraph CLI (baked in image, per-worktree .infigraph/)
-         │       └── Env: virtual gateway key + OTel endpoint + MCP bearer token
-         │
-         ├──► [ LLM Gateway Container ]  (LiteLLM Proxy or magpie)
-         │       ├── Holds real API keys / OAuth outside sandbox
-         │       └── Enforces max_budget, rate limits, fallbacks → OTel / Langfuse
-         │
-         ├──► [ OTel Collector ] ──► OpenObserve / Langfuse / Grafana+Prometheus
-         │
-         └──► [ docker/mcp-gateway ]  (Role-scoped profiles: --profile / --servers --tools)
-                 ├── github-official (read/issue-scoped)
-                 ├── google-workspace / apps-script MCP (host-side OAuth)
-                 └── --interceptor (policy & audit logging)
-```
+See [claude-cli-cache-and-token-guide.md](./claude-cli-cache-and-token-guide.md) for full templates and cache-prefix rules.
 
-### Configuration Checklist
-1. **Network & Egress:**
-   - Put `otel-collector`, `litellm`/`magpie`, and `docker/mcp-gateway` on a Docker network with `internal: true`.
-   - Pass `network: "<network-name>"` to Sandcastle's `docker()` provider. Never mount `/var/run/docker.sock` inside Sandcastle.
-2. **Sandcastle `docker()` Hardening:**
-   - Set `memory`, `cpus`, `pidsLimit`, `capDrop: ["ALL"]`, `user`, and `runArgs: ["--security-opt=no-new-privileges", "--init"]` (added post-v0.18.0 in `#1814`).
-   - Verify your Sandcastle version keeps `env` values off `docker run` CLI argv (`#1814`). Pass only **virtual gateway keys** into `.sandcastle/.env`.
-3. **Agent OTel & Cost Attribution:**
-   - Set `CLAUDE_CODE_ENABLE_TELEMETRY=1`, `OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-collector:4318`, and `OTEL_RESOURCE_ATTRIBUTES=service.name=sandcastle-worker,repo=<repo>,ticket=<id>`.
-   - **Avoid double-counting:** Use the LLM Gateway for **token/dollar budgets** and agent OTel for **tool/session/MCP spans**.
-4. **Dynamic MCP Scoping (`docker/mcp-gateway`):**
-   - **Preferred:** Run 3–4 long-lived role-based gateway containers (`--profile readonly-review`, `--profile web-dev`, `--profile data-db`) to avoid 15–25s cold-starts, and inject the matching URL + `MCP_GATEWAY_AUTH_TOKEN` per ticket/role.
-   - **Strictest:** Pass `--servers=... --tools=...` (which automatically disables experimental `dynamic-tools` / `mcp-find` / `mcp-add`).
-   - Use `--interceptor` for per-call role checks and audit logging.
+- **Local interactive `model-gateway` (`.claude/settings.local.json`):** Generated via `model-gateway env --write-project`. Sets `ANTHROPIC_BASE_URL=http://127.0.0.1:18764`, `STATIC_ENV_BLOCK`, `PIN_ALIASES`, `promptCacheTtl: "1h"` (or `"5m"` for short bursts), `subagentPromptCacheTtl: "5m"`, `effortLevel: "medium"`, `CLAUDE_CODE_SUBAGENT_MODEL: "haiku"`, and `autoCompactWindow` in `325000–400000`.
+- **Sandcastle ephemeral container (`.claude/settings.json`):** Uses `promptCacheTtl: "5m"`, `autoMemoryEnabled: false`, `DISABLE_AUTOUPDATER: "1"`, `autoCompactWindow: 350000`, and `--max-budget-usd <amount>` for unattended `ANTHROPIC_API_KEY` runs.
+
+### B. Codex CLI (`0.155.1`) — `/v1/responses` Architecture Choice + `config.toml`
+
+See [codex-cli-token-efficiency-plan.md](./codex-cli-token-efficiency-plan.md) for full `config.toml` templates and cache affinity details.
+
+1. **Router Architecture Decision (required before wiring Codex CLI):**
+   - **Option A (Bypass `agy-toolshed-router` for Codex CLI):** Claude Code uses `agy-toolshed-router` (`/v1/messages` on `:18764`), while `codex exec` talks directly to OpenAI's `/v1/responses` API (or a dedicated Responses-compatible proxy).
+   - **Option B (Extend `agy-toolshed-router`):** Add a `/v1/responses` route/passthrough (including WebSocket upgrade support) to `agy-toolshed-router` and update `MODEL_WINDOW_POLICY` in `lib/runtime.js` from retired `gpt-5.6-*` IDs to current `gpt-6.2-sol` / `gpt-6.1-terra`.
+2. **Optimized `config.toml` Profile (top-level `$CODEX_HOME/config.toml`):**
+   - `model = "gpt-6.1-terra"` (or `"gpt-6.2-sol"`), `model_reasoning_effort = "low"`, `model_reasoning_summary = "none"`, `hide_agent_reasoning = true`, `model_verbosity = "low"`, `personality = "none"`.
+   - `tool_output_token_limit = 5000`, `project_doc_max_bytes = 0` (when driven by Claude harness) or `4096`, `web_search = "disabled"`.
+   - `[agents] enabled = false`, `[skills] include_instructions = false`, `[skills.bundled] enabled = false`, `[features] memories = false`, `view_image = false`, and empty/disabled `[mcp_servers]`.
+   - Place `model_post_turn_compact_threshold_percent` at the **top level** (not inside `[profiles.*]`), and invoke `codex -a never exec ...` (global `-a` before `exec`).
+
+### C. Antigravity CLI (`agy` `1.5.25`) — Minimal Passthrough via `--settings` & `--agent`
+
+See [agy-cli-token-and-cache-plan.md](./agy-cli-token-and-cache-plan.md) for trajectory-reuse and cache-mapping plans.
+
+- **Current router invocation (`lib/request-worker.js`):** Spawns with `cwd: '/tmp'`, `--input-format stream-json`, `--output-format stream-json`, `--disable-slash-commands`, `--dangerously-skip-permissions`, `--model <model>`, and `--effort low`.
+- **Target optimized profile:**
+  - Pass `--agent router-passthrough` with frontmatter `tools: []`, `skills: []`, `inheritMcp: false`, `inheritCustomizations: false` to eliminate the ~10k–30k input-token cold-process overhead.
+  - Pass session-only overrides via `--settings '<json>'` (never persisted to `~/.gemini/settings.json`).
+  - Default `--effort low` across newer Gemini model families when `payload.output_config.effort` is unset.
+
+### D. GitHub Copilot CLI (`1.0.119`) — Standalone / BYOK Profile
+
+- **Interactive / headless (`~/.copilot/settings.json` or `.github/copilot/settings.json`):**
+  ```json
+  {
+    "effortLevel": "low",
+    "contextTier": "default",
+    "autoTier": "efficiency",
+    "fusionTier": "standard"
+  }
+  ```
+- **Headless / CI invocation:**
+  - `COPILOT_BACKGROUND_COMPACTION_THRESHOLD=0.8`
+  - `COPILOT_BUFFER_EXHAUSTION_THRESHOLD=0.95`
+  - `COPILOT_MCP_TOOL_CACHE=false` (or per-server `disableToolCache: true` in ephemeral containers)
+  - Flags: `--disable-builtin-mcps --reasoning-effort low --max-ai-credits <cap>`
+  - For custom endpoints without GitHub Copilot billing, configure BYOK `providers` (or `COPILOT_PROVIDER_*` + `COPILOT_MODEL`) directly rather than routing through `agy-toolshed-router`.
 
 ---
 
-## 4. Handling Specific CLIs Inside Sandboxes
+## 4. Sandcastle & Multi-CLI Orchestrator Topology
 
-| CLI | Auth & Network Model | Recommended Sandcastle Pattern |
-| :--- | :--- | :--- |
-| **`gh` (GitHub)** | Needs `api.github.com` + `GH_TOKEN` | **Option 1 (Safest):** Keep `gh` on the host; run `gh pr create` after host test gates pass, and expose read-only GitHub via `docker/mcp-gateway` (`github-official`).<br>**Option 2:** Boundary egress proxy allowing only `api.github.com`, swapping `GH_TOKEN=placeholder` for a single-repo GitHub App token. |
-| **`infigraph`** | **100% local** (Rust + KuzuDB/`lbug`), no API keys, no network calls | **Bake `infigraph` CLI into the Docker image** and instruct via `AGENTS.md` (avoids loading 69 MCP tool schemas). Keep `.infigraph/` **per-worktree** (avoid KuzuDB lock contention), pre-seed `.infigraph/` on host before branching, and keep it in `.gitignore`. |
-| **`gws` / `gwscli`** (Google Workspace) | Broad OAuth2 (`~/.config/gws/`); note Google's shift to **`gwscli`** & **Feb 1, 2027** REST quota limits | **Never put refresh tokens or `client_secret.json` in the sandbox.** Expose scoped services (`drive,docs` read-only) via `docker/mcp-gateway` (or Google's GA Workspace MCP servers). If CLI is strictly required in-container, pass a 1-hour single-scope access token via a `*.googleapis.com` egress proxy. |
-| **Google Apps Script** | `script.googleapis.com`; **no official Google MCP server yet** | Run community [`mohalmah/google-appscript-mcp-server`](https://github.com/mohalmah/google-appscript-mcp-server) or [`taylorwilsdon/google_workspace_mcp`](https://github.com/taylorwilsdon/google_workspace_mcp) behind `docker/mcp-gateway`, **or** keep `clasp push`/`deploy` on the host after sandbox tests pass. |
+When running isolated workers with [`mattpocock/sandcastle`](https://github.com/mattpocock/sandcastle) (`sandcastle.run()`), keep `agy-toolshed-router` (`model-gateway`) as the gateway for Claude/AGY/Grok traffic rather than substituting `LiteLLM` or `magpie`:
 
----
-
-## 5. Independent CLI Execution & Role Specialization in Sandcastle
-
-### Independent CLIs vs. Subprocess Proxy
-- **Interactive local work:** Keep [`agy-toolshed-router`](../README.md) when working interactively in Claude Code and wanting `/model` switching inside a single session.
-- **Unattended Sandcastle runs:** Invoke each CLI **independently** (`sandcastle.run()` selecting the CLI per ticket/stage) rather than nesting a subprocess proxy:
-  - Eliminates double-harness overhead, preserves native protocol/prompt-cache fidelity, and maintains a cleaner ToS posture.
-  - **With API keys in Docker:** Still pair independent CLIs with a **thin pass-through HTTP proxy** (`LiteLLM` or Envoy) at the `internal: true` network boundary so containers never hold real vendor keys and hard `max_budget` caps + unified OTel still apply.
-
-### Role-to-CLI Mapping
-
-| Pipeline Stage | Best-Fit CLI(s) | Why It Fits |
-| :--- | :--- | :--- |
-| **1. Triage / Plan / Explore** | **Gemini CLI** or **Antigravity (`agy`)** *(read-only)* | 1M+ context window + strong whole-repo synthesis (`infigraph` queries, blast radius, implementation plan) before any edits happen. |
-| **2. Primary Implementation** | **Codex CLI** *(workspace-write)* | Fast Rust binary, strong on bounded tickets and TDD loops, with `reasoning_effort` (`low`/`medium`/`high`) cost tuning. |
-| **3. High-Volume / Low-Cost Utility** | **OpenCode** or **Copilot CLI** | `opencode` routes routine tasks (test scaffolding, docs, lint fixes) to 75+ cheap/local models; `copilot` fits GitHub-native triage with hard `--deny-tool`. |
-| **4. Adversarial Review & Escalation** | **Claude Code (`claude`)** *(read-only review; write on escalation)* | Cross-vendor diff audit catches single-model blind spots; native OTel + hard `--disallowedTools`; escalate here only when cheaper workers fail deterministic host gates. |
+- **Network & Gateway Boundary:** Run `agy-toolshed-router` on the host (reachable via `host.docker.internal:18764`) or on an `internal: true` Docker network alongside `otel-collector` (`:4318`) and `docker/mcp-gateway`. Never mount `/var/run/docker.sock` inside Sandcastle, and harden `docker()` with `capDrop: ["ALL"]`, `pidsLimit`, `memory`, `cpus`, and `--security-opt=no-new-privileges`.
+- **MCP Tool Scoping:** Use role-scoped `docker/mcp-gateway` profiles (`--servers=... --tools=...` + `--interceptor`) to avoid schema bloat. For **`infigraph`**, prefer baking the `infigraph` CLI into the image (per-worktree `.infigraph/`) or filtering to core tools rather than exposing all **69–82** MCP tool schemas.
+- **Credential-Sensitive CLIs (`gh`, `gws` / `gwscli`, `clasp`):** Keep host OAuth tokens (`~/.config/gws/`, `GH_TOKEN`) out of containers; expose read-only/scoped operations via `docker/mcp-gateway` or run `gh pr create` / `clasp push` on the host after sandbox gates pass.
+- **Role-to-CLI Mapping:**
+  - **Triage / Plan / Explore (read-only):** `agy` (`1.5.25`) or Gemini CLI (1M+ context + `infigraph` CLI).
+  - **Primary Implementation (workspace-write):** `codex` (`0.155.1`) with `model_reasoning_effort = "low"`/`"medium"` (Option A direct `/v1/responses` or Option B extended router).
+  - **GitHub-Native Triage / Utility:** `copilot` (`1.0.119`) standalone/BYOK with `--disable-builtin-mcps` and `--max-ai-credits`.
+  - **Adversarial Review & Escalation:** `claude` (`2.1.332`) via `agy-toolshed-router` (`:18764`) with native OTel (`lib/usage-observability.js`).
