@@ -18,17 +18,17 @@ All commands: `node "${CLAUDE_PLUGIN_ROOT}/bin/model-gateway.js" <command>`
 
 ## First-time setup
 
-Before giving installation or update instructions, read [`docs/ownership-policy.md`](../../docs/ownership-policy.md). The fork is the single replacement, but no fork-specific marketplace publication or installation/update migration path is currently documented. Do not direct users to the upstream marketplace command. For new users, stop here and explain that setup cannot begin until an approved fork-specific installation path is documented. Continue below only for an existing installation obtained through an approved fork-specific path.
+Before giving installation or update instructions, read [`docs/ownership-policy.md`](../../docs/ownership-policy.md). The fork is the single replacement, but no fork-specific marketplace publication or installation/update migration path is currently documented. Do not direct users to the upstream marketplace command. For new users without a local checkout, stop here and explain that public setup cannot begin until a fork-specific installation path is documented. Continue below only for an existing fork installation or local clone (verified by `${CLAUDE_PLUGIN_ROOT}/lib/agy-backend.js` or the `wryenmeek/agy-toolshed-router` git remote).
 
 Project-local wiring is the standard setup. `env --write-project` writes the current project's `.claude/settings.local.json`, so the gateway stays configured for this project's sessions and executor worktrees without putting a machine-local endpoint in a committed file. `setup` uses the same project-local target by default.
 
 `env --write-user` remains an opt-in shared fallback for people who deliberately want one gateway URL in `~/.claude/settings.json` across every project. Claude Code gives a current project's `settings.local.json` higher precedence, so `doctor` marks the winner `[effective]`, names both files, and says that project-local wiring wins when their gateway modes disagree.
 
-The setup sequence below applies only after confirming the user already has this fork installed through an approved fork-specific path:
+The setup sequence below applies only after confirming the installed plugin is this fork (not the upstream marketplace copy):
 
-1. Confirm the installed Model Gateway is this fork, not the upstream marketplace copy.
+1. Confirm `${CLAUDE_PLUGIN_ROOT}/lib/agy-backend.js` exists (or the checkout remote is `wryenmeek/agy-toolshed-router`).
 2. Reload plugins so the new skill is available.
-3. Invoke this skill and run `setup` (the automated onboarding wizard audits prerequisites, prompts for configuration scope, and wires the gateway).
+3. Run `setup` (the automated onboarding wizard audits prerequisites, prompts for configuration scope, and wires the gateway).
 4. If setup says sign-in is needed, have the user complete `login`, then run `setup` again. The second setup finishes the download, wiring, and project confirmation.
 5. After the project wiring is confirmed, tell the user to fully restart the Claude Code process for this same project before selecting a model.
 

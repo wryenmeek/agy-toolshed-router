@@ -40,16 +40,8 @@ This repository is the Model Gateway Claude Code plugin. It exposes subscription
 - RC-compatibility involves a user-managed hosts-file mapping and port 80; do not edit hosts files outside the documented confirmation-gated procedure.
 - Update both README/skills when changing user-visible commands or recovery behavior, and add or adjust the focused Node tests before running the full suite.
 
-## Agent skills
+## Agent references
 
-### Issue tracker
-
-Track issues and specs in GitHub Issues. Before tracker operations, read `docs/agents/issue-tracker.md`.
-
-### Triage labels
-
-Use the default triage roles. Before classifying or labeling issues, read `docs/agents/triage-labels.md`.
-
-### Domain docs
-
-Use a single-context domain layout. Before domain exploration, read `docs/agents/domain.md`.
+- Before GitHub issue, PR-triage, or Wayfinding operations, read `docs/agents/issue-tracker.md`.
+- Before classifying or labeling issues, read `docs/agents/triage-labels.md`.
+- Before domain exploration or glossary/ADR work, read `docs/agents/domain.md`.

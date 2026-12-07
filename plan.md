@@ -99,7 +99,7 @@ When relevant upstream changes exist:
 
 1. Check out full history.
 2. Fetch upstream `main`.
-3. Rebase `agy-fork` onto the upstream tip.
+3. Create a sync PR branch from `main` and rebase it onto the upstream tip.
 4. Run dependency installation and all validation gates.
 5. Create or update a reviewable sync PR.
 6. Never modify the protected branch directly.

@@ -11,7 +11,7 @@ This document records the adopted policy for the `model-gateway` fork and explic
 
 ## Distribution identity and runtime boundaries
 
-This fork is the single replacement for the upstream Model Gateway distribution. It retains the shared plugin identity and resources; do not run the upstream copy concurrently with this fork. A `CODEX_GATEWAY_HOME` or other configuration-home override alone does not provide full installation isolation.
+This fork is the single replacement for the upstream Model Gateway distribution. It retains the shared plugin identity and resources; do not run the upstream copy concurrently with this fork. A `CLAUDE_CONFIG_DIR`, `CODEX_GATEWAY_AGY_HOME`, `CODEX_GATEWAY_GROK_HOME`, or other configuration-home override alone does not provide full installation isolation.
 
 The policy does not claim that fork-specific marketplace publication, installation migration, or update lookup has been implemented. The repository's package metadata and historical setup links may still identify upstream. Until a reviewed distribution path is provided, they are not instructions to install this fork. Existing users should treat the two distributions as mutually exclusive, not as side-by-side installs.
 

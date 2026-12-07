@@ -26,9 +26,9 @@ An explicitly named PR may still be triaged. GitHub shares one
 number space: resolve a bare number with `gh pr view <number>`,
 falling back to `gh issue view <number>` when it is not a PR.
 
-For PR checks and review threads, use
-`python3 -I ~/session-tracker/pr_status.py <number>`,
-following the global project instructions.
+For PR checks and review threads, use `gh pr checks <number>` and
+`gh pr view <number> --comments` (or `python3 -I ~/session-tracker/pr_status.py <number>`
+if that local helper is present).
 
 ## Wayfinding
 
