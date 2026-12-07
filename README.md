@@ -2,20 +2,17 @@
 
 Model Gateway adds ChatGPT/Codex, Grok, and Antigravity (AGY) Gemini and Claude models to Claude Code. Claude Code v2.1.129+ can show gateway models in its `/model` picker. It keeps normal Claude models on Anthropic and routes only selected gateway models through subscription or CLI auth.
 
-[Setup guide](https://eigenwise.github.io/eigenwise-toolshed/getting-started/model-gateway/) · [Generated reference](https://eigenwise.github.io/eigenwise-toolshed/reference/model-gateway/) · [Toolshed marketplace](../../README.md)
+[Ownership and AGY support policy](docs/ownership-policy.md) · [Upstream setup guide](https://eigenwise.github.io/eigenwise-toolshed/getting-started/model-gateway/) · [Upstream generated reference](https://eigenwise.github.io/eigenwise-toolshed/reference/model-gateway/) · [Upstream marketplace](https://github.com/Eigenwise/eigenwise-toolshed)
 
-## Install
+## Distribution status
 
-Run these in Claude Code:
+This repository is the canonical replacement for the upstream Model Gateway, not a side-by-side distribution. Do not install the upstream marketplace copy concurrently: both share plugin identity and runtime resources. The upstream setup guide, reference, and marketplace links above describe the original upstream distribution and are retained for provenance; they do not install this fork.
 
-```text
-/plugin marketplace add Eigenwise/eigenwise-toolshed
-/plugin install model-gateway@eigenwise-toolshed --scope project
-```
+A fork-specific marketplace publication and installation/update migration path are not delivered yet. Until that distribution path is documented, this repository does not provide a supported Claude Code install command for the replacement. Existing installs should not infer migration or update behavior from the replacement policy. See the [ownership and AGY support policy](docs/ownership-policy.md) for the adopted identity and runtime boundaries.
 
-Any install scope works: user, project, or local. User scope makes the plugin available in every project, while project and local scopes keep it out of repositories that did not opt in.
+**New users: stop here.** Public/new-user setup cannot begin until a fork-specific installation path is documented. The setup instructions below apply only to an existing fork installation or a local clone (e.g., via `--plugin-dir`); confirm `lib/agy-backend.js` is present (and that it is not the upstream marketplace copy).
 
-Reload the plugin, then start the Model Gateway skill:
+For that existing or local-clone installation, reload the plugin, then start the Model Gateway skill:
 
 > Set up Model Gateway for me.
 
@@ -103,7 +100,7 @@ That project has no gateway models after the restart: gateway rows disappear fro
 
 ## Support
 
-If Model Gateway saves you time, you can support its maintenance through [Ko-fi](https://ko-fi.com/eigenwise) or [GitHub Sponsors](https://github.com/sponsors/Eigenwise).
+The upstream project's support links are [Ko-fi](https://ko-fi.com/eigenwise) and [GitHub Sponsors](https://github.com/sponsors/Eigenwise); contributions there support Eigenwise, not this fork.
 
 ## License
 
