@@ -215,6 +215,11 @@ agree).
 
 ## Failure modes worth knowing
 
+- **A reply stops part-way, or a request fails with 502 "upstream response ended early"**: the provider,
+  Codex proxy or worker cut the response off. Streaming replies end early with the text already sent;
+  buffered replies (Grok JSON or errors, the health check) become a complete 502. The gateway does not
+  replay the request, so retry it; Codex compaction keeps its own bounded retry. If it repeats, check
+  `doctor`, the provider's status and `~/.claude/model-gateway/logs/`.
 - **Every request fails after wiring**: a SessionStart hook can time out while it starts the shim. Claude Code cancels that hook, and a directly spawned supervisor can die with its process tree before it records an exit. Model Gateway launches the supervisor outside that tree and stops waiting before the hook budget, but if this is an older install or it still repeats, run
   `doctor`, check logs. Worst case `env --remove` restores stock behavior instantly.
 - **Codex sessions drop while this plugin's suite runs**: this version scopes fixture cleanup to
