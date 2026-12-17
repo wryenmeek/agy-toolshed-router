@@ -42,6 +42,8 @@ On Windows, startup uses WMI to launch the supervisor outside the calling termin
 
 SessionStart stops waiting after 12 seconds, well inside its 30-second hook budget. The supervisor keeps starting in the background, and Claude tells you to retry a Codex model in a few seconds if it is not ready yet.
 
+If a provider, the Codex proxy or the worker cuts a response off part-way, the gateway passes that interruption on instead of leaving Claude Code waiting. A response whose status line was already sent (for example a streaming reply) is closed early: the text already delivered stays, and no successful ending is invented, so Claude Code reports an interrupted response. A response the gateway was still buffering (for example a Grok JSON or error reply, or the shim health check) is answered with a complete HTTP 502 `api_error` instead. The gateway does not replay an interrupted inference request on its own; Codex compaction keeps its existing bounded retry.
+
 ## Local gateway records
 
 The shim writes request-route metadata to `~/.claude/model-gateway/logs/request-routes.jsonl` by default. Each JSONL record contains the time, backend, model, request path, and, when available, route, effort, session, agent, parent-agent, dispatch-marker length, and session-source fields. It does not write request bodies, prompts, messages, tools, authentication, or arbitrary headers. Set `CODEX_GATEWAY_REQUEST_LOG=0` before the shim starts, then restart the shim through the normal setup or ensure path, to disable this route log. The setting is read by the shim process at startup, not by `/reload-plugins` in an already-running process. The path can be changed with `CODEX_GATEWAY_REQUEST_LOG_PATH`.
