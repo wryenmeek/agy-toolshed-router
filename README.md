@@ -58,6 +58,11 @@ claude-code-proxy can omit GPT-6 Astra while the check still passes. If Astra is
 check the installed and serving proxy version, then rerun setup and fully restart Claude Code. Astra
 requires claude-code-proxy 0.1.36 or newer; 0.1.35 does not include its backend allowlist. Setup
 fetches the latest GitHub release. Do not use `models.json` to work around a missing backend allowlist.
+Setup and the gateway's internal HTTP checks follow redirects relative to the URL that issued them.
+An `Authorization` header is forwarded only while every hop stays on the original scheme, host and
+port; after the first origin change it is dropped for the rest of that redirect chain. Setup sends no
+GitHub token today, so this is a guardrail, not a fix for a known leak. A malformed redirect target
+fails the request instead of stopping the caller.
 A `FAIL` naming missing or extra ids means the running shim is stale even if its version matches. Have
 Claude restart it through the normal `ensure` or `setup` path, then restart Claude Code sessions so the
 picker re-discovers the rows.
