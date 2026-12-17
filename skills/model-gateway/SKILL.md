@@ -215,6 +215,19 @@ agree).
 
 ## Failure modes worth knowing
 
+- **A local request gets HTTP 403 `permission_error` from the shim**: the supervisor admits only
+  requests with no `Origin` header and a `Host` of `127.0.0.1:<port>` or `localhost:<port>` for the
+  listener that accepted them (plus `api.anthropic.com` on the RC-compatibility listener). Browser
+  pages, a custom `Host`, or a base URL that names another port are refused before routing. Check that
+  `ANTHROPIC_BASE_URL` matches the shim port exactly. This gate does not protect the proxy port or
+  the worker socket, and it is not a defence against other processes running as the same user. It is
+  part of the serving supervisor, so an older supervisor keeps the old behavior until `ensure` or
+  SessionStart replaces it through the normal ownership-checked path.
+- **A request gets HTTP 413 with an empty body and `x-should-retry: false`**: the shim supervisor
+  refused an upload over its per-request byte limit (64 MiB for relayed requests, 64 KiB for `/restart`
+  and RC control). Nothing was forwarded or retried. This is not a model context-window 413: those carry
+  a JSON error naming the token limit. Shrink the request (for example, large inline attachments). An
+  older serving supervisor keeps the old unbounded behavior until `ensure` or SessionStart replaces it.
 - **Every request fails after wiring**: a SessionStart hook can time out while it starts the shim. Claude Code cancels that hook, and a directly spawned supervisor can die with its process tree before it records an exit. Model Gateway launches the supervisor outside that tree and stops waiting before the hook budget, but if this is an older install or it still repeats, run
   `doctor`, check logs. Worst case `env --remove` restores stock behavior instantly.
 - **Codex sessions drop while this plugin's suite runs**: this version scopes fixture cleanup to
