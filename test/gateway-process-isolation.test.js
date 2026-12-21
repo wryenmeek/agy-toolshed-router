@@ -152,8 +152,16 @@ async function waitForProcessesToExit(processIds, timeout = 1000) {
 function installNodeProxy(home) {
   const proxyBinary = path.join(home, '.claude', 'model-gateway', 'bin', process.platform === 'win32' ? 'claude-code-proxy.exe' : 'claude-code-proxy');
   fs.mkdirSync(path.dirname(proxyBinary), { recursive: true });
-  fs.copyFileSync(process.execPath, proxyBinary);
-  if (process.platform !== 'win32') fs.chmodSync(proxyBinary, 0o755);
+  try {
+    fs.symlinkSync(process.execPath, proxyBinary);
+  } catch {
+    try {
+      fs.linkSync(process.execPath, proxyBinary);
+    } catch {
+      fs.copyFileSync(process.execPath, proxyBinary);
+      if (process.platform !== 'win32') fs.chmodSync(proxyBinary, 0o755);
+    }
+  }
 }
 
 function runGatewayCli(cliPath, command, environment, { arguments: commandArguments = [], cwd } = {}) {
@@ -444,8 +452,7 @@ test('isolated ensure preserves a foreign serve-shim process and cleans its own 
   fs.mkdirSync(path.dirname(foreignScript), { recursive: true });
   fs.mkdirSync(path.dirname(proxyBinary), { recursive: true });
   fs.writeFileSync(foreignScript, "process.stdout.write('ready\\n'); setInterval(() => {}, 1000);\n");
-  fs.copyFileSync(process.execPath, proxyBinary);
-  if (process.platform !== 'win32') fs.chmodSync(proxyBinary, 0o755);
+  installNodeProxy(home);
   const foreign = spawn(process.execPath, [foreignScript, 'serve-shim'], { stdio: ['ignore', 'pipe', 'ignore'] });
   t.after(async () => {
     foreign.kill();
@@ -471,7 +478,7 @@ test('isolated ensure preserves a foreign serve-shim process and cleans its own 
 });
 
 test('sibling ensure retires dead records without deleting replacement worker and proxy records', async (t) => {
-  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'model-gateway-sibling-record-replacement-'));
+  const home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'model-gateway-sibling-record-replacement-')));
   const { olderCli, newerCli } = installCachedGatewayCliVersions(home);
   const shimReservation = net.createServer();
   const shimPort = await listen(shimReservation);
