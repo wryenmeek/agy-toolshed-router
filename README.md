@@ -42,6 +42,10 @@ On Windows, startup uses WMI to launch the supervisor outside the calling termin
 
 SessionStart stops waiting after 12 seconds, well inside its 30-second hook budget. The supervisor keeps starting in the background, and Claude tells you to retry a Codex model in a few seconds if it is not ready yet.
 
+The shim supervisor admits a request only when it carries no `Origin` header (any value, including an empty one or `null`) and its `Host` names the listener that accepted it: `127.0.0.1:<port>` or `localhost:<port>` on the main listener (18764 by default), and additionally `api.anthropic.com` on the RC-compatibility listener when that mode is on. Claude Code, `ensure`, `doctor` and the other gateway commands already send requests that pass. Anything else gets HTTP 403 with `connection: close` and `x-should-retry: false` before the supervisor reads the body, chooses a route, contacts the worker, restarts it or runs an RC-control action. RC control keeps its own stricter checks after this gate. This blocks browser pages and DNS-rebinding style requests; it does not cover the separate proxy port, the worker's internal socket or pipe, or other programs running as your user. The check lives in the serving supervisor, so after updating the plugin let `ensure` (or SessionStart) replace the older supervisor through the normal ownership-checked path; a worker-only restart or auth refresh does not apply it.
+
+The supervisor also bounds what it buffers per request. A relayed request body may be at most 64 MiB (exactly 64 MiB is accepted), counted from the bytes actually received whether the client sends `Content-Length` or chunked data. `POST /restart` and RC-control bodies may be at most 64 KiB. A larger upload is never forwarded or acted on: the supervisor stops keeping it, answers HTTP 413 with `content-length: 0`, `connection: close` and `x-should-retry: false`, discards further bytes for at most 250 ms so the client can read that answer, then closes a client that is still sending. An upload that aborts or fails dispatches nothing and leaves the supervisor running. These are per-request byte limits, separate from model token-context limits (which have their own 413 errors), and they are not a cap on total gateway memory. Like admission, they apply once `ensure` or SessionStart has replaced an older serving supervisor.
+
 If a provider, the Codex proxy or the worker cuts a response off part-way, the gateway passes that interruption on instead of leaving Claude Code waiting. A response whose status line was already sent (for example a streaming reply) is closed early: the text already delivered stays, and no successful ending is invented, so Claude Code reports an interrupted response. A response the gateway was still buffering (for example a Grok JSON or error reply, or the shim health check) is answered with a complete HTTP 502 `api_error` instead. The gateway does not replay an interrupted inference request on its own; Codex compaction keeps its existing bounded retry.
 
 ## Local gateway records
@@ -60,6 +64,11 @@ claude-code-proxy can omit GPT-6 Astra while the check still passes. If Astra is
 check the installed and serving proxy version, then rerun setup and fully restart Claude Code. Astra
 requires claude-code-proxy 0.1.36 or newer; 0.1.35 does not include its backend allowlist. Setup
 fetches the latest GitHub release. Do not use `models.json` to work around a missing backend allowlist.
+Setup and the gateway's internal HTTP checks follow redirects relative to the URL that issued them.
+An `Authorization` header is forwarded only while every hop stays on the original scheme, host and
+port; after the first origin change it is dropped for the rest of that redirect chain. Setup sends no
+GitHub token today, so this is a guardrail, not a fix for a known leak. A malformed redirect target
+fails the request instead of stopping the caller.
 A `FAIL` naming missing or extra ids means the running shim is stale even if its version matches. Have
 Claude restart it through the normal `ensure` or `setup` path, then restart Claude Code sessions so the
 picker re-discovers the rows.

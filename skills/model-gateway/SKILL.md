@@ -215,6 +215,19 @@ agree).
 
 ## Failure modes worth knowing
 
+- **A local request gets HTTP 403 `permission_error` from the shim**: the supervisor admits only
+  requests with no `Origin` header and a `Host` of `127.0.0.1:<port>` or `localhost:<port>` for the
+  listener that accepted them (plus `api.anthropic.com` on the RC-compatibility listener). Browser
+  pages, a custom `Host`, or a base URL that names another port are refused before routing. Check that
+  `ANTHROPIC_BASE_URL` matches the shim port exactly. This gate does not protect the proxy port or
+  the worker socket, and it is not a defence against other processes running as the same user. It is
+  part of the serving supervisor, so an older supervisor keeps the old behavior until `ensure` or
+  SessionStart replaces it through the normal ownership-checked path.
+- **A request gets HTTP 413 with an empty body and `x-should-retry: false`**: the shim supervisor
+  refused an upload over its per-request byte limit (64 MiB for relayed requests, 64 KiB for `/restart`
+  and RC control). Nothing was forwarded or retried. This is not a model context-window 413: those carry
+  a JSON error naming the token limit. Shrink the request (for example, large inline attachments). An
+  older serving supervisor keeps the old unbounded behavior until `ensure` or SessionStart replaces it.
 - **A reply stops part-way, or a request fails with 502 "upstream response ended early"**: the provider,
   Codex proxy or worker cut the response off. Streaming replies end early with the text already sent;
   buffered replies (Grok JSON or errors, the health check) become a complete 502. The gateway does not

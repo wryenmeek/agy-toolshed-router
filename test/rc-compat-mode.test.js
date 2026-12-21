@@ -869,13 +869,15 @@ test('serve-shim exposes bounded RC control only through the main loopback liste
   const controlHeaders = { 'x-model-gateway-control': 'rc-compatibility' };
   for (const headers of [
     {},
-    { ...controlHeaders, origin: 'http://127.0.0.1' },
     { ...controlHeaders, host: `localhost:${shimPort}` },
     { ...controlHeaders, 'content-type': 'text/plain' },
   ]) {
     const response = await request(shimPort, 'POST', '/internal/rc-compatibility', body, '127.0.0.1', headers);
     assert.equal(response.status, 404);
   }
+  // A browser Origin is refused earlier, by supervisor-wide admission.
+  const withOrigin = await request(shimPort, 'POST', '/internal/rc-compatibility', body, '127.0.0.1', { ...controlHeaders, origin: 'http://127.0.0.1' });
+  assert.equal(withOrigin.status, 403);
   const wrongMethod = await request(shimPort, 'GET', '/internal/rc-compatibility');
   assert.equal(wrongMethod.status, 404);
 
