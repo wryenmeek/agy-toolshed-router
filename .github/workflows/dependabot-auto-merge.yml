@@ -95,8 +95,8 @@ jobs:
             if [ "$total" -gt 0 ] && [ "$pending" -eq 0 ] && { [ "$status_n" -eq 0 ] || [ "$status_s" = "success" ]; }; then
               break
             fi
-            if [ "$total" -eq 0 ] && [ "$waited" -ge 600 ]; then
-              summary "Not merged: no CI checks ran on $SHA, so nothing shows that the update is safe."
+            if [ "$total" -eq 0 ] && [ "$waited" -ge 120 ]; then
+              summary "Not merged: no CI checks ran on $SHA after 2 minutes, so nothing shows that the update is safe."
               exit 0
             fi
             if [ "$waited" -ge 3000 ]; then
